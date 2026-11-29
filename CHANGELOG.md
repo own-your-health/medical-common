@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.6.14 — 2026-11-29
+
+Pins cli-common v0.40.0 (v0.6.13 pinned v0.39.1). No API change here.
+
+- `pk-cli-browser` v0.40.0: `Launch::sign_in_without_port(SignInWait)`, a
+  first sign-in in a plain Chrome with no debug port, for a provider whose
+  bot check refuses one in a window with a port. A profile that uses it
+  restores its session on every later launch, until `forget_profile`
+  removes it.
+- `pk-cli-drive` v0.39.2 and v0.39.3: `CachedRemote::reads` and
+  `Backend::reads`, and the sharing remedy's wording.
+
+A CLI that takes v0.6.14 moves every `pk-cli-*` to v0.40.0 with it.
+
 ## v0.6.13 — 2026-11-24
 
 Pins cli-common v0.39.1 (v0.6.12 pinned v0.37.5). No API change here. First
