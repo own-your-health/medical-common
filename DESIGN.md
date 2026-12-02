@@ -306,7 +306,7 @@ resource per line, and a trailer line. The writer is
 | `since_unbounded` | optional | with `since`: an array of FHIR `resourceType` names (`["Patient", "Medication"]`), the types the pull left unbounded because the source documents no date parameter for them; omitted when empty and when `since` is absent |
 | `pulled_at` | required | when the pull started, RFC 3339 UTC |
 | `fhir_version` | defaulted | `4.0.1`; a reader takes an absent one as `4.0.1` |
-| `method` | optional | how the resources were obtained: absent means `fhir-api`; `portal` for resources mapped from a member or patient site or from files downloaded there |
+| `method` | optional | how the resources were obtained: absent means `fhir-api`; `portal` for resources mapped from a member or patient site or from files downloaded there; `device-api` for resources mapped from a device platform's API (a wearable's) |
 
 **Resource lines.** A line is a resource if and only if it has a top-level
 `resourceType`. Each is the server's own JSON text, minified (whitespace
@@ -544,8 +544,8 @@ fills it from a stream's header and one resource; the store adds the rest.
 
 | Field | | |
 |---|---|---|
-| `source` | required | `{kind, cli?, cli_version?, organization_id?, fhir_base?}`; `kind` is `fhir`, `portal`, `scan`, `drive`, `email`, `media`, `manual` or `huishouden` |
-| `method` | required | `fhir-api`, `portal`, `scan`, `file`, `media`, `manual` or `huishouden` |
+| `source` | required | `{kind, cli?, cli_version?, organization_id?, fhir_base?}`; `kind` is `fhir`, `portal`, `device-api`, `scan`, `drive`, `email`, `media`, `manual` or `huishouden` |
+| `method` | required | `fhir-api`, `portal`, `device-api`, `scan`, `file`, `media`, `manual` or `huishouden` |
 | `source_resource` | optional | `{type, id, version_id?, last_updated?}` of the resource at the source: `version_id` and `last_updated` are the line's `meta.versionId` and `meta.lastUpdated` as written, each absent when the line has none |
 | `fetched_at` | optional | the stream's `pulled_at` |
 | `filed_at` | required | when the store filed it, RFC 3339 |
