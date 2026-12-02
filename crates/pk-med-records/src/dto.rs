@@ -197,11 +197,15 @@ pub mod method {
     pub const MEDIA: &str = "media";
     pub const MANUAL: &str = "manual";
     pub const HUISHOUDEN: &str = "huishouden";
+    /// Read from a device platform's API (a wearable's), and mapped to FHIR
+    /// by the CLI.
+    pub const DEVICE_API: &str = "device-api";
 }
 
 /// `ProvenanceSource.kind` values: what kind of source it is.
 pub mod source_kind {
     pub const FHIR: &str = "fhir";
+    pub const DEVICE_API: &str = "device-api";
     pub const PORTAL: &str = "portal";
     pub const SCAN: &str = "scan";
     pub const DRIVE: &str = "drive";
@@ -520,6 +524,14 @@ mod tests {
         assert_eq!(
             (p.method.as_str(), p.source.kind.as_str()),
             ("portal", "portal")
+        );
+
+        let mut device = header.clone();
+        device.method = Some(method::DEVICE_API.into());
+        let p = Provenance::from_stream(&device, &raw, "t", "medrec");
+        assert_eq!(
+            (p.method.as_str(), p.source.kind.as_str()),
+            (method::DEVICE_API, source_kind::DEVICE_API)
         );
     }
 }
