@@ -13,6 +13,8 @@ Pins cli-common v0.51.0 (v0.6.14 pinned v0.40.0).
   the check every such command makes first. It is cli-common's
   `profile::require`, with a remedy that names `profiles add`, and `profiles
   migrate` for a CLI that has it, never `profiles adopt`.
+- `pk-med-records`: `dto::method::DEVICE_API` and `source_kind::DEVICE_API`
+  (`"device-api"`), for a wearable's stream read from its maker's API (#53).
 - `pk_cli_config::profile::ProfileArg` (cli-common v0.48.0) is the flag, with
   no environment variable and no default. `profile::resolve` is deprecated.
 - **A CLI that implements `ProfileHost` must add `update`** (cli-common
