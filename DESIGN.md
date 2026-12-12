@@ -32,7 +32,7 @@ missing-client error and the client status, one per registration from
 v0.6.9, which moves to cli-common v0.33.4 (§3.8); v0.6.10 moves to
 cli-common v0.33.5 (§5); v0.6.11 maps a provider's bills and names their
 code systems (`bill`, §1.10); v0.6.12 moves to cli-common v0.37.5, v0.6.13 to v0.39.1 and v0.6.14 to v0.40.0 (§5); v0.6.15 moves to cli-common v0.51.0 (§5) and drops the environment's `--profile` and `--files` fallbacks (§1.1); v0.6.16 moves to
-cli-common v0.54.0 (§5), takes its `profiles` subcommand, keys a profile's
+cli-common v0.55.0 (§5), takes its `profiles` subcommand, keys a profile's
 sessions by its storage name (§3.2) and adds the `--files` flag with its
 check and the tests of a command table (§1.1).
 §3.6 says why no portal sign-in is scripted.
@@ -200,11 +200,11 @@ its DESIGN.md §2.5).
   documents). A CLI implements `ProfileHost`, and flattens the
   subcommand into its own enum when it has `migrate`.
   - Exit 2: `add` of a name that is configured, `rename` from one that is not
-    or to one that is, `remove` of one that is not, and `leftovers --remove`
-    of a storage name a profile has. Exit 4: `leftovers --remove` of one
+    or to one that is, either one to a reserved name (below), `remove` of one
+    that is not configured, and `leftovers --remove` of a storage name a
+    profile has. Exit 4: `leftovers --remove` of one
     nothing is kept under. Exit 6: either removal without `--force` where it
-    cannot ask, checked before the name is looked up. From cli-common v0.55.0
-    a reserved name (below) is exit 2 as a profile's new name.
+    cannot ask, checked before the name is looked up.
   - What a CLI keeps for a profile is keyed by the profile's storage name: its
     vault entries (§3.2), its browser profile, and its rows in an index of
     the CLI's own. A rename changes the config alone. A profile added again
@@ -219,7 +219,10 @@ its DESIGN.md §2.5).
     nothing.
   - `profiles remove` deletes with the same lock held and drops the config
     entry before it lets go (`remove_with_browser`, or
-    `RefreshLock::forget_then`).
+    `RefreshLock::forget_then`). `ProfileHost::remove_data` deletes the
+    vault's part with `Vault::remove_owned`. In a CLI where a profile can have
+    adopted a keychain item, `remove_owned` does not reach that item, and
+    `remove_data` also deletes it through the CLI's `CredentialStore`.
   - The config is written by `ConfigStore` only, each change through its
     locked `update`. `ConfigStore` adds the key that stops a release from
     before storage names, which could otherwise open another account's
@@ -230,13 +233,20 @@ its DESIGN.md §2.5).
     profile of another `--config`, with its sign-in. `--json`, `--quiet` and
     `--force` give no warning of it. Nothing removes one unattended: a person
     who knows of every config runs `leftovers --remove`.
-  - A CLI whose vault has other entries with a `/` (`upload/…`, a sign-in
-    from before profiles) names their first part, so that they are not taken
-    for a profile's. With cli-common v0.54.0 it gives it to `vault_leftovers`,
-    which covers `leftovers` alone. From v0.55.0 it names it in
-    `ProfileHost::reserved_names`, which covers `remove` too (exit 1 for a
-    profile stored under it, unless the CLI can tell the entries apart), and
-    gives `vault_leftovers` no prefix that is not named there.
+  - **Reserved names.** A CLI whose vault has other entries with a `/`
+    (`upload/…`, `client/secret`) names their first part in
+    `ProfileHost::reserved_names`, and gives `vault_leftovers` no prefix of its
+    own. No profile is then added or renamed to one, `leftovers` does not list
+    them, and `remove` of an old profile stored under one is exit 1 with
+    nothing deleted, unless the CLI can tell the entries apart
+    (`remove_beside_reserved`). `drive` is reserved in every CLI.
+    - `profiles migrate <NAME>` is the CLI's own command, and `Profiles::add`
+      does not check. So it calls `profile::command::check_new_name` before any
+      other work, and again in the `update` that adds the profile.
+    - `auth logout --forget` never calls `Vault::remove_profile`, which would
+      delete the reserved entries too. It calls `Vault::remove_profile_except`,
+      with the same test as `remove_beside_reserved`, or `remove_entries` when
+      its entries have fixed names (`session`).
   - A CLI may add fields of its own to `profile-list/v1` (athena's
     `unassigned`). `run_without_adopt` prints the plain list, and
     `ProfileHost` has no way to add to it. So the CLI handles
@@ -262,7 +272,7 @@ its DESIGN.md §2.5).
   moves no entry.
 - `profiles migrate <NAME>` moves the sign-ins a CLI kept before profiles
   (one keychain item each) into the profile, adding it to the config first
-  when it is new. It asks for no new approval, and the move itself makes no request
+  when it is new, with the check of a new name above. It asks for no new approval, and the move itself makes no request
   (`migrate_sessions`, §3.2). When the move replaces a duplicate, a CLI may
   then revoke the tokens that the dropped copy alone holds. It never
   touches the kept copy, and a failed revoke is a warning, not an error.
@@ -1090,7 +1100,7 @@ them, so relabelling moves nothing.
 CLI reads that one item, the vault's key, however many profiles and
 sign-ins it keeps, so a newly built or upgraded binary asks macOS once
 rather than once per sign-in. `accounts()` lists the profile's sessions;
-`Vault::remove_profile` is `profiles remove`'s. `configured` reads the
+`Vault::remove_owned` is `profiles remove`'s. `configured` reads the
 config's profiles as they are. `save` calls it and stores nothing for a
 profile that was removed since the command read `stored`. A `Renewer` and
 `migrate_sessions` ask the same (`SessionStore::may_save`) under the refresh
@@ -1648,4 +1658,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.13 | v0.39.1 |
 | v0.6.14 | v0.40.0 |
 | v0.6.15 | v0.51.0 |
-| v0.6.16 | v0.54.0 |
+| v0.6.16 | v0.55.0 |

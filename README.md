@@ -28,7 +28,7 @@ pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag =
 pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }
 pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }
 # The same cli-common tag medical-common pins (DESIGN.md §5):
-pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.54.0" }
+pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.55.0" }
 
 [dev-dependencies]
 pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16", features = ["test-util"] }

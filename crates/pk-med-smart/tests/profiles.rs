@@ -110,7 +110,7 @@ fn each_profile_keeps_its_own_sessions() {
         2,
         "a CLI's own secret is no session"
     );
-    let removed = vault.remove_profile(two.profile().storage()).unwrap();
+    let removed = vault.remove_owned(two.profile()).unwrap();
     assert_eq!(removed.removed, 2);
     assert!(vault.get("_client-secret").unwrap().is_some());
     assert!(two.load(&acct).unwrap().is_none());
@@ -151,7 +151,7 @@ fn a_session_stays_with_its_profile() {
     let held = renamed.load(&acct).unwrap().unwrap();
     assert_eq!(held.tokens.access_token, "renewed");
 
-    vault.remove_profile(first.profile().storage()).unwrap();
+    vault.remove_owned(first.profile()).unwrap();
     change(&|p| assert!(p.remove(&profile("adult3")) && p.add(profile("adult1"))));
     let old = MemoryKeys::new();
     old.set(&acct, &Secret::new(stored("org-1", PATIENT, "old")))

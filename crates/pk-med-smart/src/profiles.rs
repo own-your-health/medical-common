@@ -13,7 +13,7 @@
 //! [`Renewer`](crate::Renewer) and stores a sign-in through it, with the same
 //! [`account`](crate::account) strings as before. [`migrate_sessions`] moves
 //! sessions kept the old way, one keychain item each, into a profile.
-//! `profiles remove` deletes them with `Vault::remove_profile`.
+//! `profiles remove` deletes them with `Vault::remove_owned`.
 //!
 //! A CLI's other secrets share the vault: name them with a leading `_`
 //! (`_client-secret`), which no storage name has, so a profile's listing,
@@ -143,7 +143,8 @@ impl SessionStore for ProfileSessions<'_> {
 /// delete-generic-password -s piekstra.<bin> -a <account>`, which raises
 /// none) rather than move them. A downgrade past the move finds no sign-in.
 ///
-/// Add the profile to the config first and read it with `Profiles::stored`:
+/// Check a new profile's name (`pk_cli_config`'s `check_new_name`), add the
+/// profile to the config first and read it with `Profiles::stored`:
 /// one that is not there when `lock` is taken moves nothing. Do not call
 /// this while holding `lock`: it is not re-entrant.
 pub fn migrate_sessions(

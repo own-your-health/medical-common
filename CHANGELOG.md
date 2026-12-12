@@ -2,10 +2,10 @@
 
 ## v0.6.16 — 2026-12-12
 
-Pins cli-common v0.54.0 (v0.6.15 pinned v0.51.0). Its `profiles` subcommand,
+Pins cli-common v0.55.0 (v0.6.15 pinned v0.51.0). Its `profiles` subcommand,
 with `rename` and `leftovers`, now does what the medical CLIs each wrote:
 what is kept for a profile is keyed by a storage name that a rename leaves
-alone (its CHANGELOG v0.52.0 to v0.54.0, and DESIGN §1.1 here).
+alone (its CHANGELOG v0.52.0 to v0.55.0, and DESIGN §1.1 here).
 
 Added to `pk-med-records`:
 
@@ -25,17 +25,21 @@ Breaking:
   config's profiles now. Its entries are `<storage name>/<organization>/
   <patient>`, which for a profile an earlier release added is what they were.
   `save` stores nothing for a profile removed meanwhile.
-- `ProfileSessions::delete_all` is gone: `Vault::remove_profile` does it.
+- `ProfileSessions::delete_all` is gone: `Vault::remove_owned` does it, in
+  `ProfileHost::remove_data`.
 - `SessionStore` has a new required method, `may_save`: whether the profile is
   still there. A `Renewer` asks it before it spends a refresh token, and
   `migrate_sessions` before it moves an item.
 - `SignInWindow::open` and `open_at` take the profile's `StorageName`.
+- A CLI's own `profiles migrate` calls cli-common's `check_new_name`, and one
+  that keeps other entries with a `/` in its vault names them in
+  `ProfileHost::reserved_names` (DESIGN §1.1). The compiler asks for neither.
 
 What changes for a user of a CLI that takes this up:
 
 - **An older release refuses the config** (exit 1) once a profile was added
-  (`profiles add`, or a `migrate` into a new one) or renamed on the new one. cli-common DESIGN.md §2.5, "Going back to
-  an older release", has the steps.
+  (`profiles add`, or a `migrate` into a new one) or renamed on the new one.
+  cli-common DESIGN.md §2.5, "Going back to an older release", has the steps.
 - **A config made anew does not find the sign-ins of the one it replaces**, even
   with the same profile names: each profile signs in again. `profiles leftovers`
   lists what the earlier one left, and what any other config still uses.
@@ -44,6 +48,8 @@ What changes for a user of a CLI that takes this up:
 - `add` of a configured name is exit 2, where it was 0. `remove` of an unknown
   name is exit 2, where most CLIs gave 4.
 - `--files` is exit 2 on a command that reads no records.
+- `drive`, and a name the CLI reserves, is exit 2 for a new profile. One that
+  has such a name keeps working.
 
 ## v0.6.15 — 2026-12-12
 
