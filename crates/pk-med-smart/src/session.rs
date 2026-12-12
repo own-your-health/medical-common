@@ -55,6 +55,12 @@ pub struct SmartSession {
     /// the ID token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fhir_user: Option<String>,
+    /// A random id of this sign-in, which each renewal keeps. It tells two
+    /// people's sign-ins apart where the server names neither the patient nor
+    /// the person ([`same_account`](Self::same_account)). Absent from one that
+    /// a release before v0.6.17 stored, until its next renewal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_id: Option<String>,
     /// The FHIR base signed in to, normalized.
     pub fhir_base: String,
     /// The discovered issuer.
@@ -110,25 +116,42 @@ impl SmartSession {
     /// started with one goes on with the other, and with no third
     /// ([`crate::Renewer`]). A sign-in whose launch context named no patient
     /// is told apart by the person signed in. When the server named neither,
-    /// two sign-ins look alike here.
+    /// only a renewal of this very sign-in is the same
+    /// ([`sign_in_id`](Self::sign_in_id)), and without an id only the same
+    /// tokens are: another sign-in could be anyone's.
     pub fn same_account(&self, other: &SmartSession) -> bool {
+        // An empty name names no one.
+        fn name(s: &Option<String>) -> Option<&str> {
+            s.as_deref().filter(|s| !s.is_empty())
+        }
+        let (patient, person) = (name(&self.patient), name(&self.fhir_user));
         self.organization == other.organization
             && self.fhir_base == other.fhir_base
-            && self.patient == other.patient
-            && (self.patient.is_some() || self.fhir_user == other.fhir_user)
+            && patient == name(&other.patient)
+            && (patient.is_some() || person == name(&other.fhir_user))
+            && (patient.or(person).is_some() || self.renewal_of(other))
     }
 
-    /// Whether `other` is this sign-in to the server, so that ending one ends
-    /// both (`pk_cli_auth::sign_out::SignOut::same`): the same refresh token
-    /// or registered client, or the same access token. A server that gives a
-    /// new refresh token at each renewal leaves nothing to tell them by; both
-    /// are ended then, which RFC 7009 answers with 200 for one already dead.
+    fn renewal_of(&self, other: &SmartSession) -> bool {
+        match (&self.sign_in_id, &other.sign_in_id) {
+            (Some(a), Some(b)) => a == b,
+            _ => {
+                let (a, b) = (&self.tokens, &other.tokens);
+                a.access_token == b.access_token && a.refresh_token == b.refresh_token
+            }
+        }
+    }
+
+    /// Whether ending this one at the server ends `other` too
+    /// (`pk_cli_auth::sign_out::SignOut::same`): the same access token, or the
+    /// same refresh token. Any other is ended on its own: a server that gives a
+    /// new refresh token at each renewal leaves nothing to tell them by, and an
+    /// access token that a registered client signed for outlives the revocation
+    /// of the one before. RFC 7009 answers 200 for a token already dead.
     pub fn same_sign_in(&self, other: &SmartSession) -> bool {
         let (a, b) = (&self.tokens, &other.tokens);
-        let client = |s: &SmartSession| s.dynamic_client.as_ref().map(|c| c.client_id.clone());
         a.access_token == b.access_token
             || (a.refresh_token.is_some() && a.refresh_token == b.refresh_token)
-            || (client(self).is_some() && client(self) == client(other))
     }
 }
 
@@ -525,17 +548,46 @@ mod tests {
         let mut other = one.clone();
         other.tokens.access_token = "synthetic-second".into();
         assert!(one.same_sign_in(&one.clone()) && !one.same_sign_in(&other));
-        let client = |id: &str| DynamicClient::new(id, "RS384", None, Secret::new("synthetic"));
+        // Two tokens a registered client signed for: ending one leaves the other.
+        let client = || {
+            Some(DynamicClient::new(
+                "c-1",
+                "RS384",
+                None,
+                Secret::new("synthetic"),
+            ))
+        };
         let (mut a, mut b) = (one.clone(), other.clone());
-        a.dynamic_client = Some(client("c-1"));
-        b.dynamic_client = Some(client("c-1"));
-        assert!(a.same_sign_in(&b));
-        b.dynamic_client = Some(client("c-2"));
+        a.dynamic_client = client();
+        b.dynamic_client = client();
         assert!(!a.same_sign_in(&b));
         other.tokens.refresh_token = Some("synthetic-refresh".into());
         assert!(!one.same_sign_in(&other));
         let mut renewed = other.clone();
         renewed.tokens.access_token = "synthetic-third".into();
         assert!(other.same_sign_in(&renewed));
+    }
+
+    #[test]
+    fn a_sign_in_that_names_no_one_is_only_ever_itself() {
+        let mut one = decode_session(&stored(1)).unwrap();
+        let mut other = one.clone();
+        other.tokens.access_token = "synthetic-second".into();
+        assert!(one.same_account(&other), "the same patient");
+        for none in [Some(String::new()), None] {
+            (one.patient, other.patient) = (none.clone(), none);
+            assert!(one.same_account(&one.clone()) && !one.same_account(&other));
+        }
+        one.sign_in_id = Some("a".into());
+        assert!(!one.same_account(&other) && !other.same_account(&one));
+        other.sign_in_id = Some("b".into());
+        assert!(!one.same_account(&other));
+        other.sign_in_id = Some("a".into());
+        assert!(one.same_account(&other), "a renewal");
+        other.fhir_user = Some("Person/one".into());
+        assert!(!one.same_account(&other));
+        one.fhir_user = Some("Person/one".into());
+        other.sign_in_id = None;
+        assert!(one.same_account(&other), "the same person");
     }
 }

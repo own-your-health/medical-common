@@ -17,19 +17,21 @@ A SMART CLI gets these from `pk-med-smart`:
   `CredentialUnreadable`.
 - **`ProfileSessions::sign_out` and `remove`** end a sign-in at the server and
   delete it, for `auth logout` and `profiles remove` of a CLI with a revocation
-  endpoint, over cli-common's `SignOut` (DESIGN §3.2). `same_sign_in` tells a
-  renewal from another sign-in.
+  endpoint, over cli-common's `SignOut` (DESIGN §3.2). `same_sign_in` says which
+  sessions end together.
 - **A command never goes on as another account.** `Renewer` compares the session
   it reads under the lock with the one the command has
   (`SmartSession::same_account`). Another account's is exit 3,
-  `account_mismatch`, with nothing sent.
+  `account_mismatch`, with nothing sent. Where the server names neither the
+  patient nor the person, only a renewal of the same sign-in passes, told by the
+  new `SmartSession::sign_in_id`.
 - `ProfileSessions::before_signin`: whether a sign-in could be stored, asked
   before the window opens.
 
 Fixed:
 
-- `migrate_sessions` replaced or deleted a session that a newer release wrote.
-  It now stops there. A damaged entry in the vault is replaced by a keychain item
+- `migrate_sessions` replaced, moved or deleted a session that a newer release
+  wrote. It now stops there. A damaged entry in the vault is replaced by a keychain item
   that reads, where it stopped the move before.
 - An error that named a patient's account lost its exit code, reason and remedy
   when the account was taken out of it. It keeps them.
@@ -42,6 +44,7 @@ Breaking to compile:
 | Code | Change to |
 |---|---|
 | `renewer.after_refusal(&account, &token, now)` | `renewer.after_refusal(&session, now)`, with the session whose token was refused. Keep the one the command has and pass it back; a later `fresh(&account, now)` in the same command becomes `keep_fresh(&session, now)` |
+| a `SmartSession { … }` with every field named | one more field, `sign_in_id`; with `..session` nothing changes |
 | `impl SessionStore for …` | `held` is required, and `load` has a default. A wrapper passes `held` on. It must not give every failure the reason `CredentialUnreadable`: a key that was only denied would then count as lost |
 | `EarlierSignIns::Migrate` | `EarlierSignIns::Migrate("--org <ORG> --patient <ID>")`: what follows the name in the CLI's own `profiles migrate` |
 

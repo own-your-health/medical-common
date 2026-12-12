@@ -224,8 +224,11 @@ its DESIGN.md §2.5).
     nothing.
   - `profiles remove` deletes with the same lock held and drops the config
     entry before it lets go (`remove_with_browser`, or
-    `RefreshLock::forget_then`). `ProfileHost::remove_data` deletes the
-    vault's part with `Vault::remove_owned`. In a CLI where a profile can have
+    `RefreshLock::forget_then`). In a CLI whose server has a revocation
+    endpoint, `ProfileHost::remove_data` calls `ProfileSessions::remove`, and
+    `auth logout` calls `ProfileSessions::sign_out` (§3.2, Signing out).
+    Otherwise `remove_data` deletes the vault's part with
+    `Vault::remove_owned`. In a CLI where a profile can have
     adopted a keychain item, `remove_owned` does not reach that item, and
     `remove_data` also deletes it through the CLI's `CredentialStore`.
   - The config is written by `ConfigStore` only, each change through its
@@ -891,8 +894,10 @@ code runs over `pk_cli_http::BlockingTransport` (driven with
   more with what it returns, unless that is the same token; a second 401
   is the answer (exit 3). An error from the source is the request's error,
   and nothing is sent. A fixed bearer is never renewed. The source should
-  be cheap: keep the token in memory and go to the keychain only when it
-  is due.
+  be cheap: keep the session in memory, pass it to
+  `Renewer::keep_fresh` before a request and to `after_refusal` after a 401,
+  and replace it with what either returns. The keychain is read only when a
+  renewal is due.
 - Every request goes to the base's own origin; the bearer and extra headers
   (`header("Epic-Client-ID", …)`) never leave it. A `next` link or a Binary
   reference on another origin is refused (exit 5). The base must be `https`,
@@ -1113,8 +1118,10 @@ them, so relabelling moves nothing.
 `~/.config/<bin>/vault/`, owner-only, under one keychain item). The whole
 CLI reads that one item, the vault's key, however many profiles and
 sign-ins it keeps, so a newly built or upgraded binary asks macOS once
-rather than once per sign-in. `accounts()` lists the profile's sessions;
-`Vault::remove_owned` is `profiles remove`'s. `configured` reads the
+rather than once per sign-in. `accounts()` lists the profile's sessions.
+`profiles remove` calls `ProfileSessions::remove` in a CLI whose server has a
+revocation endpoint (Signing out, below), and `Vault::remove_owned` in any
+other. `configured` reads the
 config's profiles as they are. `save` calls it and stores nothing for a
 profile that was removed since the command read `stored`. A `Renewer` and
 `migrate_sessions` ask the same (`SessionStore::may_save`) under the refresh
@@ -1143,10 +1150,11 @@ Ending a sign-in): each sign-in is ended while it is still stored, then deleted
 under the refresh lock, and what a renewal or another sign-in stored meanwhile
 is deleted and ended too. The CLI gives `end`, which revokes one session and
 says whether the server confirmed it, and `also`, which deletes its index row.
-`SmartSession::same_sign_in` tells a renewal from another sign-in: the same
-refresh token, registered client or access token. A server that gives a new
-refresh token at each renewal leaves nothing to tell them by, so both are
-revoked. `remove` needs the vault's key, since an entry's name is sealed with
+`SmartSession::same_sign_in` says which sessions end together: those with the
+same refresh token or the same access token. A server that gives a new refresh
+token at each renewal leaves nothing to tell them by, and an access token a
+registered client signed for outlives the revocation of the one before. Both
+are revoked then. `remove` needs the vault's key, since an entry's name is sealed with
 it: with the key lost it changes nothing and `auth reset` is the way out. A CLI
 whose server has nothing to revoke at deletes inside `RefreshLock::forget`.
 
@@ -1220,6 +1228,7 @@ patient's id.
 |---|---|
 | `format` | the item's shape, `SESSION_FORMAT` (1). Every write stamps the writer's own format, whatever format the item was read with. A release refuses an item with a newer format ("written by a newer release of this CLI", remedy `UPDATE`) rather than read it in its own shape and write it back. An item without one is format 1 |
 | `organization`, `patient`, `fhir_user` | who the sign-in is for |
+| `sign_in_id` | a random id of the sign-in, kept by each renewal; a session an earlier release stored gets one at its next renewal (§3.3) |
 | `fhir_base`, `issuer`, `token_endpoint` | where it was made; renewal reads these, not a fresh discovery |
 | `client_id` | the client the tokens were issued to |
 | `scope` | the scope asked for; the scope granted is `tokens.scope` |
@@ -1246,7 +1255,9 @@ patient's id.
 - **A command stays with the account it started for.** Another command can sign
   the profile in meanwhile. What is read under the lock is compared with `held`
   (`SmartSession::same_account`: the organization, the FHIR base, and the
-  patient, or with none named the `fhirUser`). Another account's is exit 3,
+  patient, or with none named the `fhirUser`). Where the server names neither,
+  only a renewal of the same sign-in passes, told by its `sign_in_id`; without
+  an id on both sides only the same tokens do. Another account's is exit 3,
   `Reason::AccountMismatch`, with nothing sent or stored. So a command keeps the
   session it was given and passes it back, rather than call `fresh` again.
 - `renew(account, now)` renews now, due or not, unless another process

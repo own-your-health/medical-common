@@ -1070,6 +1070,7 @@ fn a_command_never_goes_on_as_another_account() {
     let mut server = held.clone();
     server.fhir_base = "https://other.example.test/fhir".into();
     for mut other in [person, server] {
+        other.tokens.access_token = "another-sign-in".into();
         for expires_at in [NOW + 3600, NOW - 1] {
             other.tokens.expires_at = Some(expires_at);
             store.save(&other).unwrap();
@@ -1102,4 +1103,66 @@ fn a_command_never_goes_on_as_another_account() {
         assert_eq!(now.tokens.access_token, "renewed-elsewhere");
     }
     assert_eq!(mock.requests().len(), sent);
+}
+
+/// A server that names neither the patient nor the person. In the middle of a
+/// run somebody else signs the profile in: their session is stored at the same
+/// account and says nothing of whose it is. The run stops, and goes on only
+/// with a renewal of the sign-in it started with.
+#[test]
+fn a_run_stays_with_its_sign_in_where_the_server_names_no_one() {
+    let mock = MockServer::start();
+    let client = ClientAuth::public(CLIENT_ID);
+    let unnamed = || {
+        let mut s = sign_in(&mock, &client, &NoQuirks);
+        (s.patient, s.fhir_user) = (None, None);
+        s
+    };
+    // The mock takes the refresh token of the last sign-in only.
+    let (other, mut held) = (unnamed(), unnamed());
+    assert!(held.sign_in_id.is_some() && held.sign_in_id != other.sign_in_id);
+    assert_eq!(held.account(), other.account());
+    held.tokens.expires_at = Some(NOW - 1);
+    let store = MemoryStore::default();
+    let (lock, oauth) = (lock(), oauth());
+    let renewer = Renewer::new(&store, &lock, &oauth, &client, &NoQuirks);
+    store.save(&held).unwrap();
+    let running = renewer.fresh(&held.account(), NOW).unwrap();
+    assert_eq!(running.sign_in_id, held.sign_in_id, "a renewal keeps it");
+
+    // Another process renews it: the run takes that one.
+    let renewed = renewer.after_refusal(&running, NOW).unwrap();
+    let sent = token_requests(&mock);
+    let mut lapsed = running.clone();
+    lapsed.tokens.expires_at = Some(NOW - 1);
+    for now in [
+        renewer.keep_fresh(&lapsed, NOW).unwrap(),
+        renewer.after_refusal(&running, NOW).unwrap(),
+    ] {
+        assert_eq!(now.tokens.access_token, renewed.tokens.access_token);
+    }
+
+    // Somebody else's, with an id or from a release that gave none.
+    for id in [other.sign_in_id.clone(), None] {
+        let mut swapped = other.clone();
+        swapped.sign_in_id = id;
+        store.save(&swapped).unwrap();
+        for e in [
+            renewer.keep_fresh(&lapsed, NOW).unwrap_err(),
+            renewer.after_refusal(&running, NOW).unwrap_err(),
+        ] {
+            assert_eq!(e.reason(), Some(Reason::AccountMismatch), "{e}");
+        }
+        let kept = store.load(&held.account()).unwrap().unwrap();
+        assert_eq!(kept.tokens.access_token, swapped.tokens.access_token);
+    }
+
+    // One an earlier release stored has no id: it renews, and has one then.
+    let mut earlier = renewed.clone();
+    earlier.sign_in_id = None;
+    earlier.tokens.expires_at = Some(NOW - 1);
+    store.save(&earlier).unwrap();
+    assert_eq!(token_requests(&mock), sent, "nothing was sent for theirs");
+    let given = renewer.fresh(&held.account(), NOW).unwrap();
+    assert!(given.sign_in_id.is_some());
 }

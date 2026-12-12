@@ -276,8 +276,11 @@ fn migrate_one(
         }
         return Ok(());
     };
+    // Before anything is written or deleted: one a newer release wrote stops
+    // the move, whatever the profile holds.
+    let parsed = held_session(Ok(Some(copy(&item))))?;
     if !matches!(held, Held::Nothing) {
-        let item_is_newer = match (held_session(Ok(Some(copy(&item))))?, held) {
+        let item_is_newer = match (parsed, held) {
             (Held::Is(item), Held::Is(held)) => item.tokens.obtained_at > held.tokens.obtained_at,
             (Held::Is(_), _) => true,
             _ => false,

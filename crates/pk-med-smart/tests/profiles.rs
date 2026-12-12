@@ -666,19 +666,26 @@ fn a_removal_without_the_lock_ends_what_it_deleted() {
 fn a_move_leaves_what_it_cannot_judge() {
     let newer = stored("org-1", PATIENT, "newer").replace(r#""format":1"#, r#""format":2"#);
     let current = stored("org-1", PATIENT, "current");
-    for (held, item) in [(&newer, &current), (&current, &newer)] {
+    for (held, item) in [
+        (Some(&newer), &current),
+        (Some(&current), &newer),
+        (None, &newer),
+    ] {
         let dir = Dir::new();
         let vault = dir.vault(&Arc::new(MemoryKeys::new()));
         let sessions = sessions(&vault, "adult1");
         let acct = account("org-1", PATIENT);
         let name = sessions.entry_name(&acct).unwrap();
-        vault.put(&name, &Secret::new(held)).unwrap();
+        if let Some(held) = held {
+            vault.put(&name, &Secret::new(held)).unwrap();
+        }
         let old = MemoryKeys::new();
         old.set(&acct, &Secret::new(item)).unwrap();
         let e = migrate_sessions(&old, &sessions, std::slice::from_ref(&acct), &dir.lock())
             .unwrap_err();
         assert_eq!(e.remedy(), Some(remedy::UPDATE));
-        assert_eq!(vault.get(&name).unwrap().unwrap().expose(), held);
+        let kept = vault.get(&name).unwrap();
+        assert_eq!(kept.as_ref().map(|s| s.expose()), held.map(String::as_str));
         assert_eq!(old.get(&acct).unwrap().unwrap().expose(), item);
     }
 
@@ -704,5 +711,68 @@ fn a_move_leaves_what_it_cannot_judge() {
             assert_eq!(held.tokens.access_token, "held");
             assert!(old.get(&acct).unwrap().is_some());
         }
+    }
+}
+
+/// With the vault's key lost no session can be written, so a move stops before
+/// it touches the old item, whether that reads, does not, or is not there.
+#[test]
+fn a_move_with_the_key_lost_changes_nothing() {
+    for item in [
+        Some(stored("org-1", PATIENT, "old")),
+        Some("not a session".into()),
+        None,
+    ] {
+        let dir = Dir::new();
+        let (keys, old) = (Arc::new(MemoryKeys::new()), MemoryKeys::new());
+        let acct = account("org-1", PATIENT);
+        if let Some(item) = &item {
+            old.set(&acct, &Secret::new(item)).unwrap();
+        }
+        sessions(&dir.vault(&keys), "adult1")
+            .save(&session("org-1", PATIENT, "held"))
+            .unwrap();
+        keys.forget();
+        let vault = dir.vault(&keys);
+        let here = sessions(&vault, "adult1");
+        let e =
+            migrate_sessions(&old, &here, std::slice::from_ref(&acct), &dir.lock()).unwrap_err();
+        assert_eq!(e.reason(), Some(KEY_UNUSABLE), "{item:?}");
+        assert_eq!(old.get(&acct).unwrap().is_some(), item.is_some());
+        assert!(vault.contains(&here.entry_name(&acct).unwrap()).unwrap());
+    }
+}
+
+/// A file that does not decrypt names no profile: a removal leaves it and
+/// counts it, since it may have been a sign-in of the removed one.
+#[test]
+fn a_removal_counts_the_files_it_cannot_read() {
+    let dir = Dir::new();
+    let vault = dir.vault(&Arc::new(MemoryKeys::new()));
+    let one = sessions(&vault, "adult1");
+    one.save(&with_refresh("first", "refresh-1")).unwrap();
+    let damaged = dir.0.join("vault").join(format!("{}.pkv", "ab".repeat(32)));
+    std::fs::write(&damaged, b"damaged").unwrap();
+    let (end, nothing) = (|_: &SmartSession| true, || Ok(()));
+    let done = one
+        .remove(&dir.lock(), &end, &nothing, None, &nothing)
+        .unwrap();
+    assert_eq!((done.signed_out.removed, done.unreadable), (true, 1));
+    assert!(damaged.exists());
+}
+
+/// No window opens for a profile that was removed, also when one of its name
+/// was added since: its sign-in could not be stored.
+#[test]
+fn a_removed_profile_signs_nobody_in() {
+    let dir = Dir::new();
+    let vault = dir.vault(&Arc::new(MemoryKeys::new()));
+    let gone = sessions(&vault, "adult1").profile().clone();
+    for added_again in [false, true] {
+        let mut now = Profiles::new();
+        assert!(!added_again || now.add(profile("adult1")));
+        let one = ProfileSessions::new(&vault, gone.clone(), move || Ok(now.clone()));
+        let e = one.before_signin().unwrap_err();
+        assert!(e.to_string().contains("was removed while"), "{e}");
     }
 }

@@ -8,7 +8,7 @@
 //! ([`SmartSession::same_account`]): another one's is exit 3, reason
 //! `Reason::AccountMismatch`, with nothing sent and nothing stored over it.
 
-use pk_cli_auth::oauth::{ClientAuth, OAuthClient, TokenRequest, TokenSet};
+use pk_cli_auth::oauth::{random_token, ClientAuth, OAuthClient, TokenRequest, TokenSet};
 use pk_cli_auth::refresh_lock::{RefreshLock, Renewing};
 use pk_cli_auth::token::DEFAULT_SKEW_SECS;
 use pk_cli_core::transport::Transport;
@@ -148,8 +148,15 @@ impl<'a, T: Transport> Renewer<'a, T> {
         self.store.may_save()?;
         match pk_cli_core::block_on(self.grant(&latest, now)) {
             Ok(tokens) => {
+                let sign_in_id = match &latest.sign_in_id {
+                    Some(id) => Some(id.clone()),
+                    // One from before there were ids: best effort, since the
+                    // refresh token is spent.
+                    None => random_token(16).ok(),
+                };
                 let renewed = SmartSession {
                     tokens,
+                    sign_in_id,
                     refused_at: None,
                     ..latest
                 };
