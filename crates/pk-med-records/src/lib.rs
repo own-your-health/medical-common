@@ -9,6 +9,7 @@
 //!   [`RecordsExport`] (`records-export/v1`).
 //! - [`stream`]: the `records-stream/v1` NDJSON stream, its
 //!   [`RecordsWriter`] and [`RecordsReader`].
+//! - [`profile`]: the profile a command runs as ([`require_profile`], §1.1).
 //! - [`export`]: `records export -o <DIR>`'s file.
 //! - [`timestamp`]: RFC 3339 times compared as instants, for
 //!   [`Provenance::current_at`].
@@ -21,6 +22,7 @@
 pub mod bill;
 pub mod dto;
 pub mod export;
+pub mod profile;
 pub mod stream;
 #[cfg(feature = "test-util")]
 pub mod test_util;
@@ -34,6 +36,7 @@ pub use dto::{
 };
 pub use export::{create_export_file, ExportFile, EXPORT_FILE, INCOMPLETE_FILE};
 pub use pk_med_fhir::RawResource;
+pub use profile::{require_profile, EarlierSignIns};
 pub use stream::{
     Finished, Header, Item, RecordsReader, RecordsWriter, Skip, Source, StreamError, Trailer,
     TrailerError, END_SCHEMA, MAX_LINE_BYTES, STREAM_SCHEMA,
