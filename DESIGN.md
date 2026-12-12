@@ -196,8 +196,13 @@ its DESIGN.md §2.5).
   `--files <DIR>`, and no `--profile`, only to a provider that lists it.
 - `profiles` is cli-common's subcommand without `adopt`
   (`ProfilesWithoutAdopt`, `run_without_adopt`, its DESIGN.md §2.5, with the
-  documents and exit codes). A CLI implements `ProfileHost`, and flattens the
+  documents). A CLI implements `ProfileHost`, and flattens the
   subcommand into its own enum when it has `migrate`.
+  - Exit 2: `add` of a name that is configured, `rename` from one that is not
+    or to one that is, `remove` of one that is not, and `leftovers --remove`
+    of a storage name a profile has. Exit 4: `leftovers --remove` of one
+    nothing is kept under. Exit 6: either removal without `--force` where it
+    cannot ask, checked before the name is looked up.
   - What a CLI keeps for a profile is keyed by the profile's storage name: its
     vault entries (§3.2), its browser profile, and its rows in an index of
     the CLI's own. A rename changes the config alone. A profile added again
