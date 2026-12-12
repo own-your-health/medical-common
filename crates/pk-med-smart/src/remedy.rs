@@ -14,9 +14,11 @@ pub const SIGN_IN: &str = "sign in";
 /// The sign-in can no longer be used: it lapsed with no way to renew it, or
 /// it was refused (exit 3, `Reason::CredentialRefused`).
 pub const SIGN_IN_AGAIN: &str = "sign in again";
-/// The stored sign-in does not read (`CliError::Keychain`).
+/// The stored sign-in does not read (`CliError::Keychain`,
+/// `Reason::CredentialUnreadable`).
 pub const CLEAR_AND_SIGN_IN_AGAIN: &str = "clear the stored sign-in and sign in again";
-/// The stored sign-in was written by a newer release (`CliError::Keychain`).
+/// The stored sign-in was written by a newer release (`CliError::Keychain`,
+/// with no reason).
 pub const UPDATE: &str = "update this CLI";
 /// The server answered a 429 or a 5xx and said nothing more (exit 5).
 pub const TRY_AGAIN: &str = "try again later";

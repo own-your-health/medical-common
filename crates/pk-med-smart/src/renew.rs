@@ -1,8 +1,15 @@
 //! A usable access token from the stored session, renewed under the refresh
 //! lock when it has lapsed, so two processes never spend one refresh token.
+//!
+//! A command stays with the patient it started for. Another command can sign
+//! the same profile in meanwhile, and what it stored at the same account can be
+//! another person's where the server names no patient, or another server's. So
+//! each read under the lock is held against the session the command has
+//! ([`SmartSession::same_account`]): another one's is exit 3, reason
+//! `Reason::AccountMismatch`, with nothing sent and nothing stored over it.
 
 use pk_cli_auth::oauth::{ClientAuth, OAuthClient, TokenRequest, TokenSet};
-use pk_cli_auth::refresh_lock::RefreshLock;
+use pk_cli_auth::refresh_lock::{RefreshLock, Renewing};
 use pk_cli_auth::token::DEFAULT_SKEW_SECS;
 use pk_cli_core::transport::Transport;
 use pk_cli_core::{CliError, Reason};
@@ -59,7 +66,7 @@ impl<'a, T: Transport> Renewer<'a, T> {
         self
     }
 
-    /// The stored session for `account`, renewed first when its access token
+    /// The stored session for `account`, for a command that starts: renewed first when its access token
     /// has lapsed at `now` (Unix seconds) or the server refused it
     /// (`refused_at`): a refused token is never handed out again, and a
     /// refused sign-in with nothing to renew with is refused before anything
@@ -75,9 +82,34 @@ impl<'a, T: Transport> Renewer<'a, T> {
         if !self.due(&session, now) {
             return Ok(session);
         }
+        self.renew_due(&session, now)
+    }
+
+    /// `held`, the session the command has, renewed first as
+    /// [`fresh`](Self::fresh) does it: before each request of a command that
+    /// runs for long. Nothing is read while it is in date. A session renewed by
+    /// another process is taken when it is the same account's.
+    pub fn keep_fresh(&self, held: &SmartSession, now: u64) -> Result<SmartSession, CliError> {
+        match self.due(held, now) {
+            false => Ok(held.clone()),
+            true => self.renew_due(held, now),
+        }
+    }
+
+    fn renew_due(&self, held: &SmartSession, now: u64) -> Result<SmartSession, CliError> {
+        self.under_the_lock(held, |latest| self.due(latest, now), now)
+    }
+
+    fn under_the_lock(
+        &self,
+        held: &SmartSession,
+        due: impl FnOnce(&SmartSession) -> bool,
+        now: u64,
+    ) -> Result<SmartSession, CliError> {
         self.lock.renew(
-            || self.load(account),
-            |latest| self.due(latest, now),
+            Renewing::For(&|latest| Ok(held.same_account(latest))),
+            || self.load(&held.account()),
+            due,
             |latest| self.grant_and_store(latest, now),
         )
     }
@@ -91,23 +123,14 @@ impl<'a, T: Transport> Renewer<'a, T> {
     /// [`crate::register_dynamic_client`], or a token the CLI wants
     /// replaced.
     pub fn renew(&self, account: &str, now: u64) -> Result<SmartSession, CliError> {
-        let read = self.load(account)?;
-        self.after_refusal(account, &read.tokens.access_token, now)
+        self.after_refusal(&self.load(account)?, now)
     }
 
-    /// Renew after the server refused `refused_access_token` (a 401), unless
-    /// another process already replaced it.
-    pub fn after_refusal(
-        &self,
-        account: &str,
-        refused_access_token: &str,
-        now: u64,
-    ) -> Result<SmartSession, CliError> {
-        self.lock.renew(
-            || self.load(account),
-            |latest| latest.tokens.access_token == refused_access_token,
-            |latest| self.grant_and_store(latest, now),
-        )
+    /// Renew after the server refused the access token of `held`, the session
+    /// the command has (a 401), unless another process already replaced it.
+    pub fn after_refusal(&self, held: &SmartSession, now: u64) -> Result<SmartSession, CliError> {
+        let refused = &held.tokens.access_token;
+        self.under_the_lock(held, |latest| latest.tokens.access_token == *refused, now)
     }
 
     fn load(&self, account: &str) -> Result<SmartSession, CliError> {

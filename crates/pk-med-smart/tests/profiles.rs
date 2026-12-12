@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pk_cli_auth::refresh_lock::RefreshLock;
-use pk_cli_auth::vault::{KeyStore, MemoryKeys, Vault};
+use pk_cli_auth::refresh_lock::DELETED_UNSETTLED;
+use pk_cli_auth::vault::{KeyStore, MemoryKeys, Refusal, Vault, KEY_UNUSABLE};
 use pk_cli_config::profile::{ProfileName, Profiles};
-use pk_cli_core::CliError;
+use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::Secret;
 use pk_med_smart::{
-    account, decode_session, migrate_sessions, Migration, ProfileSessions, SessionStore,
-    SmartSession,
+    account, decode_session, migrate_sessions, remedy, Held, Migration, ProfileSessions,
+    SessionStore, SmartSession,
 };
 
 const PATIENT: &str = "111111111";
@@ -391,4 +392,317 @@ fn a_failed_move_names_no_patient() {
     let text = err.to_string();
     assert!(!text.contains(PATIENT), "{text}");
     assert!(text.contains("smart/org-1/…"), "{text}");
+}
+
+fn with_refresh(token: &str, refresh: &str) -> SmartSession {
+    let mut s = session("org-1", PATIENT, token);
+    s.tokens.refresh_token = Some(refresh.into());
+    s
+}
+
+/// Every way the keychain does not give the key, with the exit code of each.
+const NOT_GIVEN: [(Option<Refusal>, i32); 4] = [
+    (Some(Refusal::Denied), 1),
+    (Some(Refusal::Refused), 3),
+    (Some(Refusal::Unanswered), 3),
+    (None, 5),
+];
+
+fn stop(keys: &MemoryKeys, how: Option<Refusal>) {
+    match how {
+        Some(how) => keys.refuse(how),
+        None => keys.cut_off(),
+    }
+}
+
+/// Only what can never be read is lost. A key that was not given, or a session
+/// that a newer release wrote, is an error.
+#[test]
+fn a_lost_session_is_told_from_one_that_was_not_given() {
+    let dir = Dir::new();
+    let keys = Arc::new(MemoryKeys::new());
+    let acct = account("org-1", PATIENT);
+    {
+        let vault = dir.vault(&keys);
+        let sessions = sessions(&vault, "adult1");
+        assert!(matches!(sessions.held(&acct).unwrap(), Held::Nothing));
+        sessions.before_signin().unwrap();
+        sessions.save(&session("org-1", PATIENT, "t")).unwrap();
+        assert!(matches!(sessions.held(&acct).unwrap(), Held::Is(_)));
+    }
+    for (how, exit) in NOT_GIVEN {
+        stop(&keys, how);
+        let vault = dir.vault(&keys);
+        let sessions = sessions(&vault, "adult1");
+        for e in [
+            sessions.held(&acct).unwrap_err(),
+            sessions.load(&acct).unwrap_err(),
+            sessions.before_signin().unwrap_err(),
+        ] {
+            assert!(e.key_not_given(), "{how:?}: {e}");
+            assert_eq!(e.exit_code(), exit, "{how:?}: {e}");
+        }
+        keys.reconnect();
+    }
+
+    let vault = dir.vault(&keys);
+    let here = sessions(&vault, "adult1");
+    let name = here.entry_name(&acct).unwrap();
+    vault.put(&name, &Secret::new("not a session")).unwrap();
+    let Held::Lost(e) = here.held(&acct).unwrap() else {
+        panic!("a session that does not read is lost");
+    };
+    assert_eq!(e.reason(), Some(Reason::CredentialUnreadable));
+    assert_eq!(e.remedy(), Some(remedy::CLEAR_AND_SIGN_IN_AGAIN));
+    let newer = stored("org-1", PATIENT, "t").replace(r#""format":1"#, r#""format":2"#);
+    vault.put(&name, &Secret::new(newer)).unwrap();
+    let e = here.held(&acct).unwrap_err();
+    assert_eq!((e.reason(), e.remedy()), (None, Some(remedy::UPDATE)));
+
+    keys.forget();
+    let vault = dir.vault(&keys);
+    let here = sessions(&vault, "adult1");
+    let Held::Lost(e) = here.held(&acct).unwrap() else {
+        panic!("a lost key loses the session");
+    };
+    assert_eq!(e.reason(), Some(KEY_UNUSABLE));
+    assert_eq!(
+        here.before_signin().unwrap_err().reason(),
+        Some(KEY_UNUSABLE)
+    );
+}
+
+/// What a sign-out did to the server, in order.
+#[derive(Default)]
+struct Ended(Mutex<Vec<String>>);
+
+impl Ended {
+    fn end(&self, s: &SmartSession) -> bool {
+        self.0.lock().unwrap().push(s.tokens.access_token.clone());
+        true
+    }
+    fn seen(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// A sign-in is ended while it is still stored. What is stored meanwhile is
+/// deleted and ended too, a renewal of the same sign-in deleted alone, and
+/// another profile's is left.
+#[test]
+fn a_sign_out_ends_each_sign_in_once() {
+    let cases = [
+        (None, vec!["first"]),
+        (
+            Some(with_refresh("second", "refresh-2")),
+            vec!["first", "second"],
+        ),
+        (Some(with_refresh("renewed", "refresh-1")), vec!["first"]),
+    ];
+    for removal in [false, true] {
+        for (meanwhile, expected) in &cases {
+            let dir = Dir::new();
+            let vault = dir.vault(&Arc::new(MemoryKeys::new()));
+            let (one, two) = (sessions(&vault, "adult1"), sessions(&vault, "adult2"));
+            let acct = account("org-1", PATIENT);
+            one.save(&with_refresh("first", "refresh-1")).unwrap();
+            two.save(&with_refresh("other", "refresh-3")).unwrap();
+            let ended = Ended::default();
+            let end = |s: &SmartSession| {
+                if ended.seen().is_empty() {
+                    let stored = one.load(&acct).unwrap().unwrap();
+                    assert_eq!(stored.tokens.access_token, s.tokens.access_token);
+                    if let Some(other) = meanwhile {
+                        one.save(other).unwrap();
+                    }
+                }
+                ended.end(s)
+            };
+            let (rows, dropped) = (Mutex::new(0), Mutex::new(false));
+            let also = || {
+                *rows.lock().unwrap() += 1;
+                Ok(())
+            };
+            let lock = dir.lock();
+            let done = if removal {
+                let drop_entry = || {
+                    *dropped.lock().unwrap() = true;
+                    Ok(())
+                };
+                let forget = || Ok(true);
+                let done = one
+                    .remove(&lock, &end, &also, Some(&forget), &drop_entry)
+                    .unwrap();
+                assert_eq!(done.unreadable, 0);
+                assert_eq!(done.signed_out.browser_profile_removed, Some(true));
+                done.signed_out
+            } else {
+                one.sign_out(&lock, &acct, &end, &also).unwrap()
+            };
+            assert!(done.removed && done.ended == Some(true) && done.lost.is_empty());
+            assert_eq!(&ended.seen(), expected, "removal: {removal}");
+            assert_eq!(
+                (*rows.lock().unwrap(), *dropped.lock().unwrap()),
+                (1, removal)
+            );
+            assert!(one.load(&acct).unwrap().is_none());
+            assert!(two.load(&acct).unwrap().is_some(), "another profile's");
+        }
+    }
+}
+
+/// A key that is not given stops a sign-out and a removal before anything is
+/// ended or deleted, and so does a session a newer release wrote.
+#[test]
+fn a_sign_out_that_cannot_read_changes_nothing() {
+    let dir = Dir::new();
+    let keys = Arc::new(MemoryKeys::new());
+    let acct = account("org-1", PATIENT);
+    sessions(&dir.vault(&keys), "adult1")
+        .save(&with_refresh("first", "refresh-1"))
+        .unwrap();
+    let never = |_: &SmartSession| -> bool { panic!("a sign-in was ended") };
+    let also = || -> Result<(), CliError> { panic!("something was deleted") };
+    let forget = || -> Result<bool, CliError> { panic!("the browser profile was removed") };
+    let drop_entry = || -> Result<(), CliError> { panic!("the config entry was dropped") };
+    let refused = |exit: i32| {
+        let vault = dir.vault(&keys);
+        let one = sessions(&vault, "adult1");
+        let lock = dir.lock();
+        for e in [
+            one.sign_out(&lock, &acct, &never, &also).unwrap_err(),
+            one.remove(&lock, &never, &also, Some(&forget), &drop_entry)
+                .unwrap_err(),
+        ] {
+            assert_eq!(e.exit_code(), exit, "{e}");
+        }
+        assert!(vault.contains(&one.entry_name(&acct).unwrap()).unwrap());
+    };
+    for (how, exit) in NOT_GIVEN {
+        stop(&keys, how);
+        refused(exit);
+        keys.reconnect();
+    }
+    {
+        let vault = dir.vault(&keys);
+        let name = sessions(&vault, "adult1").entry_name(&acct).unwrap();
+        let newer = stored("org-1", PATIENT, "t").replace(r#""format":1"#, r#""format":2"#);
+        vault.put(&name, &Secret::new(newer)).unwrap();
+    }
+    refused(1);
+}
+
+/// A lost session is deleted unrevoked and said to be. With the vault's key
+/// lost a removal cannot tell whose an entry is, and changes nothing.
+#[test]
+fn a_lost_session_is_deleted_unrevoked() {
+    let dir = Dir::new();
+    let keys = Arc::new(MemoryKeys::new());
+    let acct = account("org-1", PATIENT);
+    let never = |_: &SmartSession| -> bool { panic!("a sign-in was ended") };
+    let (nothing, drop_entry) = (|| Ok(()), || Ok(()));
+    for removal in [false, true] {
+        let vault = dir.vault(&keys);
+        let one = sessions(&vault, "adult1");
+        let name = one.entry_name(&acct).unwrap();
+        vault.put(&name, &Secret::new("not a session")).unwrap();
+        let lock = dir.lock();
+        let done = if removal {
+            one.remove(&lock, &never, &nothing, None, &drop_entry)
+                .unwrap()
+                .signed_out
+        } else {
+            one.sign_out(&lock, &acct, &never, &nothing).unwrap()
+        };
+        assert_eq!((done.removed, done.ended, done.lost.len()), (true, None, 1));
+        assert!(!vault.contains(&name).unwrap());
+    }
+
+    sessions(&dir.vault(&keys), "adult1")
+        .save(&session("org-1", PATIENT, "t"))
+        .unwrap();
+    keys.forget();
+    let vault = dir.vault(&keys);
+    let one = sessions(&vault, "adult1");
+    let e = one
+        .remove(&dir.lock(), &never, &nothing, None, &drop_entry)
+        .unwrap_err();
+    assert_eq!(e.reason(), Some(KEY_UNUSABLE));
+    assert!(vault.contains(&one.entry_name(&acct).unwrap()).unwrap());
+    let done = one.sign_out(&dir.lock(), &acct, &never, &nothing).unwrap();
+    assert_eq!((done.removed, done.lost.len()), (true, 1));
+}
+
+/// With the lock held by another process past the wait, what was deleted is
+/// ended before the error that says to run it again, and the profile stays.
+#[test]
+fn a_removal_without_the_lock_ends_what_it_deleted() {
+    let dir = Dir::new();
+    let vault = dir.vault(&Arc::new(MemoryKeys::new()));
+    let one = sessions(&vault, "adult1");
+    one.save(&with_refresh("first", "refresh-1")).unwrap();
+    let ended = Ended::default();
+    let end = |s: &SmartSession| {
+        if ended.seen().is_empty() {
+            one.save(&with_refresh("second", "refresh-2")).unwrap();
+        }
+        ended.end(s)
+    };
+    let drop_entry = || -> Result<(), CliError> { panic!("the config entry was dropped") };
+    let brief = dir.lock().wait_at_most(Duration::from_millis(50));
+    let e = dir
+        .lock()
+        .hold(|| Ok(one.remove(&brief, &end, &|| Ok(()), None, &drop_entry)))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!((e.exit_code(), e.reason()), (5, Some(DELETED_UNSETTLED)));
+    assert_eq!(ended.seen(), ["first", "second"]);
+    assert!(one.accounts().unwrap().is_empty());
+}
+
+/// A move stops at a session a newer release wrote, on either side, and at a
+/// keychain that does not give an item or the vault's key.
+#[test]
+fn a_move_leaves_what_it_cannot_judge() {
+    let newer = stored("org-1", PATIENT, "newer").replace(r#""format":1"#, r#""format":2"#);
+    let current = stored("org-1", PATIENT, "current");
+    for (held, item) in [(&newer, &current), (&current, &newer)] {
+        let dir = Dir::new();
+        let vault = dir.vault(&Arc::new(MemoryKeys::new()));
+        let sessions = sessions(&vault, "adult1");
+        let acct = account("org-1", PATIENT);
+        let name = sessions.entry_name(&acct).unwrap();
+        vault.put(&name, &Secret::new(held)).unwrap();
+        let old = MemoryKeys::new();
+        old.set(&acct, &Secret::new(item)).unwrap();
+        let e = migrate_sessions(&old, &sessions, std::slice::from_ref(&acct), &dir.lock())
+            .unwrap_err();
+        assert_eq!(e.remedy(), Some(remedy::UPDATE));
+        assert_eq!(vault.get(&name).unwrap().unwrap().expose(), held);
+        assert_eq!(old.get(&acct).unwrap().unwrap().expose(), item);
+    }
+
+    for (how, exit) in NOT_GIVEN {
+        for of_the_vault in [true, false] {
+            let dir = Dir::new();
+            let (keys, old) = (Arc::new(MemoryKeys::new()), MemoryKeys::new());
+            let acct = account("org-1", PATIENT);
+            old.set(&acct, &Secret::new(&current)).unwrap();
+            sessions(&dir.vault(&keys), "adult1")
+                .save(&session("org-1", PATIENT, "held"))
+                .unwrap();
+            stop(if of_the_vault { &keys } else { &old }, how);
+            let vault = dir.vault(&keys);
+            let here = sessions(&vault, "adult1");
+            let e = migrate_sessions(&old, &here, std::slice::from_ref(&acct), &dir.lock())
+                .unwrap_err();
+            assert!(e.key_not_given(), "{e}");
+            assert_eq!(e.exit_code(), exit, "{e}");
+            keys.reconnect();
+            old.reconnect();
+            let held = here.load(&acct).unwrap().unwrap();
+            assert_eq!(held.tokens.access_token, "held");
+            assert!(old.get(&acct).unwrap().is_some());
+        }
+    }
 }

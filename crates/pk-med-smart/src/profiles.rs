@@ -13,20 +13,28 @@
 //! [`Renewer`](crate::Renewer) and stores a sign-in through it, with the same
 //! [`account`](crate::account) strings as before. [`migrate_sessions`] moves
 //! sessions kept the old way, one keychain item each, into a profile.
-//! `profiles remove` deletes them with `Vault::remove_owned`.
+//!
+//! A CLI whose server has a revocation endpoint ends a sign-in with
+//! [`ProfileSessions::sign_out`] and [`ProfileSessions::remove`]. Without one,
+//! `auth logout` deletes it inside `RefreshLock::forget`, and `profiles remove`
+//! with `Vault::remove_owned`.
 //!
 //! A CLI's other secrets share the vault: name them with a leading `_`
 //! (`_client-secret`), which no storage name has, so a profile's listing,
 //! `profiles remove` and `profiles leftovers` never touch them.
 
+use std::cell::Cell;
+
 use pk_cli_auth::profile::store_renewal;
 use pk_cli_auth::refresh_lock::RefreshLock;
-use pk_cli_auth::vault::{KeyStore, Migration, Vault};
+use pk_cli_auth::sign_out::{ForgetBrowser, SignOut, SignedOut};
+use pk_cli_auth::vault::{Held, KeyStore, Migration, Vault, KEY_UNUSABLE};
+use pk_cli_config::profile::command::DropEntry;
 use pk_cli_config::profile::{Profiles, StoredProfile};
 use pk_cli_core::CliError;
 use pk_cli_secrets::Secret;
 
-use crate::session::{decode_session, encode_session, without_account, SessionStore, SmartSession};
+use crate::session::{encode_session, held_session, without_account, SessionStore, SmartSession};
 
 /// The prefix of an [`account`](crate::account); a profile's entry has its
 /// storage name in its place.
@@ -90,16 +98,98 @@ impl<'v> ProfileSessions<'v> {
             })
             .collect())
     }
+
+    /// Whether a sign-in could be stored, asked before the window opens: the
+    /// profile is still there, and the keychain gives the vault's key
+    /// (`Vault::before_signin`). Ask `RefreshLock::before_signin` too.
+    pub fn before_signin(&self) -> Result<(), CliError> {
+        self.may_save()?;
+        self.vault.before_signin()
+    }
+
+    /// `auth logout` of the sign-in at `account`: ended at the server while it
+    /// is still stored, then deleted under `lock`, and whatever a renewal or
+    /// another sign-in stored meanwhile is deleted and ended too, each once
+    /// (cli-common's `SignOut`, whose order and errors these are).
+    ///
+    /// `end` revokes one session, best effort with its own warning, and answers
+    /// whether the server confirmed it. `also` deletes what else the CLI keeps
+    /// for the sign-in (an index row), after the entry and under the lock; it
+    /// can run twice. A key that is not given, or a session a newer release
+    /// wrote, is an error with nothing ended or deleted. A lost session is
+    /// deleted unrevoked: say each [`SignedOut::lost`], and an
+    /// [`SignedOut::ended`] of `Some(false)`.
+    pub fn sign_out(
+        &self,
+        lock: &RefreshLock,
+        account: &str,
+        end: &dyn Fn(&SmartSession) -> bool,
+        also: &dyn Fn() -> Result<(), CliError>,
+    ) -> Result<SignedOut, CliError> {
+        SignOut {
+            lock,
+            read: &|| Ok(vec![self.held(account)?]),
+            delete: &|| {
+                let gone = self.delete(account)?;
+                also().map(|()| gone)
+            },
+            same: &SmartSession::same_sign_in,
+            end,
+        }
+        .logout(None)
+    }
+
+    /// `ProfileHost::remove_data`: every sign-in of the profile ended and
+    /// deleted as [`sign_out`](Self::sign_out) does it, with the rest of what
+    /// the profile owns in the vault, its browser profile (`forget_browser`),
+    /// and last its config entry (`drop_entry`).
+    ///
+    /// The entries' names are sealed with the vault's key, so with the key
+    /// lost this is an error ([`KEY_UNUSABLE`]) with nothing changed: the CLI's
+    /// `auth reset` is the way out.
+    pub fn remove(
+        &self,
+        lock: &RefreshLock,
+        end: &dyn Fn(&SmartSession) -> bool,
+        also: &dyn Fn() -> Result<(), CliError>,
+        forget_browser: Option<ForgetBrowser<'_>>,
+        drop_entry: DropEntry<'_>,
+    ) -> Result<ProfileRemoved, CliError> {
+        let unreadable = Cell::new(0);
+        let signed_out = SignOut {
+            lock,
+            read: &|| self.accounts()?.iter().map(|a| self.held(a)).collect(),
+            delete: &|| {
+                let gone = self.vault.remove_owned(&self.profile)?;
+                unreadable.set(gone.unreadable);
+                also().map(|()| gone.removed > 0)
+            },
+            same: &SmartSession::same_sign_in,
+            end,
+        }
+        .remove(forget_browser, drop_entry)?;
+        Ok(ProfileRemoved {
+            signed_out,
+            unreadable: unreadable.get(),
+        })
+    }
+}
+
+/// What [`ProfileSessions::remove`] did.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ProfileRemoved {
+    pub signed_out: SignedOut,
+    /// Files in the vault that do not decrypt, left in place: they name no
+    /// profile, and one may have been a sign-in of this one.
+    pub unreadable: usize,
 }
 
 /// The vault's errors name an entry's file, never its name or a value, so
 /// they pass through as they are.
 impl SessionStore for ProfileSessions<'_> {
-    fn load(&self, account: &str) -> Result<Option<SmartSession>, CliError> {
-        let Some(text) = self.vault.get(&self.entry_name(account)?)? else {
-            return Ok(None);
-        };
-        decode_session(text.expose()).map(Some)
+    fn held(&self, account: &str) -> Result<Held<SmartSession>, CliError> {
+        held_session(self.vault.get(&self.entry_name(account)?))
     }
 
     fn save(&self, session: &SmartSession) -> Result<(), CliError> {
@@ -131,11 +221,13 @@ impl SessionStore for ProfileSessions<'_> {
 /// - both: the newer sign-in wins, by when its tokens were obtained. An old
 ///   item newer than the profile's copy (signed in again after a downgrade)
 ///   replaces it the same way (`moved`); otherwise the profile's copy is
-///   kept and the item deleted (`kept`). An item that does not read loses;
+///   kept and the item deleted (`kept`). One that does not read loses, the
+///   profile's damaged entry too;
 /// - only the profile's copy, or neither: nothing to do (`kept`, `absent`).
 ///
 /// A failure leaves the old item in place, so a second run picks up where
-/// the first stopped. A run with nothing left to move only looks up items
+/// the first stopped. So does a keychain that does not give an item or the
+/// vault's key, and a session on either side that a newer release wrote. A run with nothing left to move only looks up items
 /// that are gone, which raises no dialog. An error names no patient.
 ///
 /// Each old item read by a newly built binary costs one macOS dialog, once.
@@ -170,25 +262,25 @@ fn migrate_one(
     done: &mut Migration,
 ) -> Result<(), CliError> {
     let name = to.entry_name(account)?;
-    let held = to.vault.get(&name)?;
+    let held = to.held(account)?;
+    // No session can be written while the key is lost.
+    if let Held::Lost(e) = &held {
+        if e.reason() == Some(KEY_UNUSABLE) {
+            return Err(e.clone());
+        }
+    }
     let Some(item) = from.get(account)? else {
-        if held.is_some() {
-            done.kept += 1;
-        } else {
-            done.absent += 1;
+        match held {
+            Held::Nothing => done.absent += 1,
+            Held::Is(_) | Held::Lost(_) => done.kept += 1,
         }
         return Ok(());
     };
-    if let Some(held) = held {
-        let obtained = |text: &Secret| {
-            decode_session(text.expose())
-                .ok()
-                .map(|s| s.tokens.obtained_at)
-        };
-        let item_is_newer = match (obtained(&item), obtained(&held)) {
-            (Some(item), Some(held)) => item > held,
-            (Some(_), None) => true,
-            (None, _) => false,
+    if !matches!(held, Held::Nothing) {
+        let item_is_newer = match (held_session(Ok(Some(copy(&item))))?, held) {
+            (Held::Is(item), Held::Is(held)) => item.tokens.obtained_at > held.tokens.obtained_at,
+            (Held::Is(_), _) => true,
+            _ => false,
         };
         if !item_is_newer {
             from.delete(account)?;
@@ -210,4 +302,8 @@ fn migrate_one(
     from.delete(account)?;
     done.moved += 1;
     Ok(())
+}
+
+fn copy(secret: &Secret) -> Secret {
+    Secret::new(secret.expose())
 }
