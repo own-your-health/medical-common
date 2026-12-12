@@ -32,11 +32,29 @@ const ACCOUNT_PREFIX: &str = "smart/";
 pub struct ProfileSessions<'v> {
     vault: &'v Vault,
     profile: ProfileName,
+    guard: Option<&'v Guard<'v>>,
 }
+
+/// Why a profile's sessions may not be changed now, as an error.
+pub type Guard<'g> = dyn Fn() -> Result<(), CliError> + Send + Sync + 'g;
 
 impl<'v> ProfileSessions<'v> {
     pub fn new(vault: &'v Vault, profile: ProfileName) -> Self {
-        Self { vault, profile }
+        Self {
+            vault,
+            profile,
+            guard: None,
+        }
+    }
+
+    /// Ask `guard` before a renewal or [`migrate_sessions`] changes a
+    /// session, each while it holds the refresh lock:
+    /// `&|| logins.check(&claim)`, with `pk_med_records::logins`. It must not
+    /// take that lock. A sign-in and a logout go through `Logins::store` and
+    /// `Logins::forget` instead.
+    pub fn guarded(mut self, guard: &'v Guard<'v>) -> Self {
+        self.guard = Some(guard);
+        self
     }
 
     pub fn profile(&self) -> &ProfileName {
@@ -97,6 +115,10 @@ impl SessionStore for ProfileSessions<'_> {
     fn delete(&self, account: &str) -> Result<bool, CliError> {
         self.vault.delete(&self.entry_name(account)?)
     }
+
+    fn may_change(&self) -> Result<(), CliError> {
+        self.guard.map_or(Ok(()), |guard| guard())
+    }
 }
 
 /// Move the sessions at `accounts` from `from` (the keychain, one item each:
@@ -130,6 +152,7 @@ pub fn migrate_sessions(
     lock: &RefreshLock,
 ) -> Result<Migration, CliError> {
     lock.hold(|| {
+        to.may_change()?;
         let mut done = Migration::default();
         for account in accounts {
             migrate_one(from, to, account, &mut done).map_err(|e| without_account(e, account))?;

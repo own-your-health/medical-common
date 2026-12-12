@@ -122,6 +122,7 @@ impl<'a, T: Transport> Renewer<'a, T> {
     /// (`Reason::CredentialRefused`) stamps `refused_at` on the stored
     /// session and keeps the rest; one it accepts clears it.
     fn grant_and_store(&self, latest: SmartSession, now: u64) -> Result<SmartSession, CliError> {
+        self.store.may_change()?;
         match pk_cli_core::block_on(self.grant(&latest, now)) {
             Ok(tokens) => {
                 let renewed = SmartSession {

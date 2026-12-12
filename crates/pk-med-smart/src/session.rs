@@ -227,6 +227,13 @@ pub trait SessionStore {
     fn load(&self, account: &str) -> Result<Option<SmartSession>, CliError>;
     fn save(&self, session: &SmartSession) -> Result<(), CliError>;
     fn delete(&self, account: &str) -> Result<bool, CliError>;
+
+    /// Whether the sessions may be changed now. A [`Renewer`](crate::Renewer)
+    /// asks while it holds the refresh lock, before it spends a refresh
+    /// token whose replacement it could not store.
+    fn may_change(&self) -> Result<(), CliError> {
+        Ok(())
+    }
 }
 
 /// Read a stored session. The error names a line and a column, never a

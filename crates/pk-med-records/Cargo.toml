@@ -10,17 +10,38 @@ homepage.workspace = true
 authors.workspace = true
 
 [features]
-# A synthetic stream for consumers' tests.
-test-util = ["pk-med-fhir/test-util"]
+# What a profile's sign-in is kept in, how a command changes it, and the
+# `profiles` subcommand. For a CLI that signs in, not for a records store.
+logins = ["dep:pk-cli-auth"]
+# The profile's own Chrome profile, for a CLI that signs in through a browser.
+browser = ["logins", "dep:pk-cli-browser"]
+# A synthetic stream, and the tests every CLI runs over its command table.
+# clap's `env` shows those tests a flag that reads a variable.
+test-util = ["pk-med-fhir/test-util", "clap/env"]
 
 [dependencies]
 pk-cli-core = { workspace = true }
 pk-cli-config = { workspace = true }
+pk-cli-auth = { workspace = true, optional = true }
+pk-cli-browser = { workspace = true, optional = true }
 pk-med-fhir = { workspace = true }
+clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 pk-med-records = { path = ".", features = ["test-util"] }
 pk-cli-http = { workspace = true }
+# The browser profiles under a test's own directory.
+pk-cli-browser = { workspace = true, features = ["test-util"] }
 pk-cli-secrets = { workspace = true }
+
+# Its own main: run again by the tests, it is the CLI they drive.
+[[test]]
+name = "commands"
+harness = false
+required-features = ["logins"]
+
+[[test]]
+name = "logins"
+required-features = ["logins"]

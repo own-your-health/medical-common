@@ -1,8 +1,16 @@
-//! The profile a command runs as (`DESIGN.md` §1.1): `--profile`, and
-//! nothing else.
+//! The profile or the files a command reads (`DESIGN.md` §1.1): `--profile`
+//! or `--files`, and nothing else.
+
+mod source;
+pub(crate) mod state;
 
 use pk_cli_config::profile::{self, ProfileName, Profiles};
 use pk_cli_core::CliError;
+
+pub use source::{
+    require_source, Configured, FlagHelp, NoHelp, ProfileFlag, RecordsSource, SourceFlags,
+};
+pub use state::ProfileState;
 
 /// Whether a CLI kept sign-ins before it had profiles, and so has
 /// `profiles migrate <NAME>` to move them into one.

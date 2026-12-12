@@ -25,6 +25,8 @@ feature-check:
 	$(CARGO) clippy -p pk-med-records --lib -- -D warnings
 	$(CARGO) clippy -p pk-med-fhir --lib --features test-util -- -D warnings
 	$(CARGO) clippy -p pk-med-records --lib --features test-util -- -D warnings
+	$(CARGO) clippy -p pk-med-records --lib --features logins -- -D warnings
+	$(CARGO) clippy -p pk-med-records --lib --features browser -- -D warnings
 	$(CARGO) clippy -p pk-med-smart --lib -- -D warnings
 	$(CARGO) clippy -p pk-med-smart --lib --features rsa -- -D warnings
 	$(CARGO) clippy -p pk-med-smart --lib --features browser -- -D warnings

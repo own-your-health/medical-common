@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/pk-med-fhir", "crates/pk-med-records", "crates/pk-med-smart", "crates/pk-med-dicom"]
 
 [workspace.package]
-version = "0.6.15"
+version = "0.6.16"
 edition = "2021"
 rust-version = "1.89"
 license = "AGPL-3.0-only"
@@ -20,12 +20,14 @@ pk-cli-auth = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" 
 pk-cli-http = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" }
 pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" }
 pk-cli-browser = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" }
-pk-med-fhir = { path = "crates/pk-med-fhir", version = "0.6.15" }
+pk-med-fhir = { path = "crates/pk-med-fhir", version = "0.6.16" }
 serde = { version = "1", features = ["derive"] }
 # raw_value: a resource is kept as the server's own text (pk_med_fhir::raw).
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
 base64 = "0.22"
 zeroize = "1"
+# The --profile and --files flags and the `profiles` subcommand.
+clap = { version = "4", features = ["derive"] }
 # The deflated transfer syntax, in pk-med-dicom.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # The mock server's PKCE S256 check (feature test-util only).

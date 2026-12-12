@@ -15,8 +15,8 @@ use pk_med_fhir::test_util::{
     http_get, Fault, MockServer, CLIENT_ID, CLIENT_SECRET, DYNAMIC_CLIENT_ID, PATIENT_ID,
 };
 use pk_med_smart::{
-    begin, discover, register_dynamic_client, remedy, DynamicClient, JwtSigner, LaunchRequest,
-    MemoryStore, NoQuirks, Renewer, ScopeSet, ScopeVersion, SessionStore, SmartApp,
+    begin, discover, migrate_sessions, register_dynamic_client, remedy, DynamicClient, JwtSigner,
+    LaunchRequest, MemoryStore, NoQuirks, Renewer, ScopeSet, ScopeVersion, SessionStore, SmartApp,
     SmartConfiguration, SmartSession, SmartSignIn, VendorQuirks,
 };
 
@@ -426,6 +426,40 @@ fn a_profiles_session_renews_in_its_vault_entry() {
         [format!("adult1/{}", &session.account()["smart/".len()..])]
     );
     assert_eq!(keys.writes(), 1, "one keychain item");
+}
+
+/// A renewal whose result could not be stored spends no refresh token.
+#[test]
+fn a_guarded_profiles_session_is_not_renewed_while_the_guard_refuses() {
+    use pk_cli_auth::vault::{MemoryKeys, Vault};
+    use pk_cli_config::profile::ProfileName;
+    use pk_med_smart::ProfileSessions;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mock = MockServer::start();
+    let client = ClientAuth::public(CLIENT_ID);
+    let session = sign_in(&mock, &client, &NoQuirks);
+    let (lock, oauth) = (lock(), oauth());
+    let vault = Vault::new(MemoryKeys::new(), lock.1.join("vault"));
+    let renaming = AtomicBool::new(true);
+    let guard = || match renaming.load(Ordering::Relaxed) {
+        true => Err(CliError::Usage("finish the rename first".into())),
+        false => Ok(()),
+    };
+    let store = ProfileSessions::new(&vault, ProfileName::parse("adult1").unwrap()).guarded(&guard);
+    store.save(&session).unwrap();
+
+    let renewer = Renewer::new(&store, &lock, &oauth, &client, &NoQuirks);
+    let sent = mock.requests().len();
+    let refused = renewer.renew(&session.account(), NOW).unwrap_err();
+    assert_eq!(refused.exit_code(), 2, "{refused}");
+    assert_eq!(mock.requests().len(), sent);
+    let none = MemoryKeys::new();
+    let moved = migrate_sessions(&none, &store, &[session.account()], &lock);
+    assert_eq!(moved.unwrap_err().exit_code(), 2);
+
+    renaming.store(false, Ordering::Relaxed);
+    renewer.renew(&session.account(), NOW).unwrap();
 }
 
 #[test]
