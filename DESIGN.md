@@ -248,6 +248,11 @@ its DESIGN.md §2.5).
       reserved entries too. It calls `Vault::remove_profile_except`, with the
       same test as `remove_beside_reserved`, or `remove_entries` when its
       entries have fixed names (`session`).
+  - **An adopted sign-in.** `remove_profile_except` and `remove_entries` do not
+    reach one, since it is kept outside the profile's storage name. A CLI whose
+    profiles can have one (`StoredProfile::legacy_credential`) also deletes it
+    in `auth logout`, by its full name: through its `CredentialStore` for a
+    keychain item, with `Vault::delete` for a vault entry.
   - A CLI may add fields of its own to `profile-list/v1` (athena's
     `unassigned`). `run_without_adopt` prints the plain list, and
     `ProfileHost` has no way to add to it. So the CLI handles
