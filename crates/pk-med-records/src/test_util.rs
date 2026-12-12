@@ -1,6 +1,9 @@
-//! A synthetic stream, for consumers' tests (feature `test-util`): the
+//! For consumers' tests (feature `test-util`): a synthetic stream (the
 //! synthetic patient of `pk_med_fhir::test_util`, every resource type once or
-//! more, Binary after the DocumentReference that names it.
+//! more, Binary after the DocumentReference that names it), and the tests
+//! over a CLI's command table ([`commands`]).
+
+pub mod commands;
 
 use std::io::Write;
 

@@ -10,13 +10,15 @@ homepage.workspace = true
 authors.workspace = true
 
 [features]
-# A synthetic stream for consumers' tests.
-test-util = ["pk-med-fhir/test-util"]
+# A synthetic stream, and the tests every CLI runs over its command table.
+# clap's `env` shows those tests a flag that reads a variable.
+test-util = ["pk-med-fhir/test-util", "clap/env"]
 
 [dependencies]
 pk-cli-core = { workspace = true }
 pk-cli-config = { workspace = true }
 pk-med-fhir = { workspace = true }
+clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -24,3 +26,8 @@ serde_json = { workspace = true }
 pk-med-records = { path = ".", features = ["test-util"] }
 pk-cli-http = { workspace = true }
 pk-cli-secrets = { workspace = true }
+
+# Its own main: run again by the tests, it is the CLI they drive.
+[[test]]
+name = "commands"
+harness = false
