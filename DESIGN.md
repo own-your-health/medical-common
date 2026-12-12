@@ -34,7 +34,9 @@ cli-common v0.33.5 (§5); v0.6.11 maps a provider's bills and names their
 code systems (`bill`, §1.10); v0.6.12 moves to cli-common v0.37.5, v0.6.13 to v0.39.1 and v0.6.14 to v0.40.0 (§5); v0.6.15 moves to cli-common v0.51.0 (§5) and drops the environment's `--profile` and `--files` fallbacks (§1.1); v0.6.16 moves to
 cli-common v0.55.0 (§5), takes its `profiles` subcommand, keys a profile's
 sessions by its storage name (§3.2) and adds the `--files` flag with its
-check and the tests of a command table (§1.1).
+check and the tests of a command table (§1.1); v0.6.17 moves to cli-common
+v0.56.0 (§5), tells a lost session from one the keychain did not give, ends a
+sign-in at the server (§3.2) and keeps a command to one account (§3.3).
 §3.6 says why no portal sign-in is scripted.
 
 This document is the specification of the profile, in the style of
@@ -62,7 +64,7 @@ profile in `info` (`profiles: ["health-records/v1", "documents/v1"]`).
 <bin> profiles rename <FROM> <TO>                           # its sign-ins and settings stay as they are
 <bin> profiles remove <NAME>                                # its sign-ins, browser profile and config; asks first
 <bin> profiles leftovers [--remove <STORAGE_NAME>]          # what no profile of this config has (below)
-<bin> profiles migrate <NAME>                               # sign-ins kept before profiles, into <NAME>
+<bin> profiles migrate <NAME> --org <ORG> --patient <ID>    # sign-ins kept before profiles, into <NAME>
 <bin> orgs list                                             # org-list/v1
 <bin> orgs search <TEXT>                                    # org-list/v1
 <bin> auth login --profile <NAME> --org <ORG> [--label <WHO>]   # browser sign-in, PKCE, loopback redirect
@@ -151,8 +153,11 @@ its DESIGN.md §2.5).
   environment variable or setting names one, and a lone profile is never
   picked: a missing or unknown one is a usage error
   (exit 2) listing the configured ones, or, with none, naming
-  `<bin> profiles add <NAME>`, and `<bin> profiles migrate <NAME>` in a CLI
-  that has it. The flag is cli-common's `ProfileFlag`, checked by
+  `<bin> profiles add <NAME>`, and in a CLI that has `profiles migrate` that
+  command too, with the arguments that name which sign-ins to move
+  (`EarlierSignIns::Migrate("--org <ORG> --patient <ID>")`): the earlier
+  sign-ins can be several people's, so nothing suggests moving them all into
+  one profile. The flag is cli-common's `ProfileFlag`, checked by
   `pk_med_records::require_profile`, or `pk_med_records::SourceFlags` in a
   CLI that also has `--files`, before any keychain or network work. The
   check gives a `StoredProfile`, whose storage name keys what the command
@@ -219,8 +224,11 @@ its DESIGN.md §2.5).
     nothing.
   - `profiles remove` deletes with the same lock held and drops the config
     entry before it lets go (`remove_with_browser`, or
-    `RefreshLock::forget_then`). `ProfileHost::remove_data` deletes the
-    vault's part with `Vault::remove_owned`. In a CLI where a profile can have
+    `RefreshLock::forget_then`). In a CLI whose server has a revocation
+    endpoint, `ProfileHost::remove_data` calls `ProfileSessions::remove`, and
+    `auth logout` calls `ProfileSessions::sign_out` (§3.2, Signing out).
+    Otherwise `remove_data` deletes the vault's part with
+    `Vault::remove_owned`. In a CLI where a profile can have
     adopted a keychain item, `remove_owned` does not reach that item, and
     `remove_data` also deletes it through the CLI's `CredentialStore`.
   - The config is written by `ConfigStore` only, each change through its
@@ -276,8 +284,9 @@ its DESIGN.md §2.5).
   `pk_cli_core::private_file` is the writer for a CLI's own index. Its sessions
   are in the CLI's vault, one entry per grant (§3.2); relabelling a grant
   moves no entry.
-- `profiles migrate <NAME>` moves the sign-ins a CLI kept before profiles
-  (one keychain item each) into the profile, adding it to the config first
+- `profiles migrate <NAME>` moves the sign-ins it is given (`--org`,
+  `--patient`), of those a CLI kept before profiles (one keychain item each),
+  into the profile, adding it to the config first
   when it is new, with the check of a new name above. It asks for no new approval, and the move itself makes no request
   (`migrate_sessions`, §3.2). When the move replaces a duplicate, a CLI may
   then revoke the tokens that the dropped copy alone holds. It never
@@ -885,8 +894,10 @@ code runs over `pk_cli_http::BlockingTransport` (driven with
   more with what it returns, unless that is the same token; a second 401
   is the answer (exit 3). An error from the source is the request's error,
   and nothing is sent. A fixed bearer is never renewed. The source should
-  be cheap: keep the token in memory and go to the keychain only when it
-  is due.
+  be cheap: keep the session in memory, pass it to
+  `Renewer::keep_fresh` before a request and to `after_refusal` after a 401,
+  and replace it with what either returns. The keychain is read only when a
+  renewal is due.
 - Every request goes to the base's own origin; the bearer and extra headers
   (`header("Epic-Client-ID", …)`) never leave it. A `next` link or a Binary
   reference on another origin is refused (exit 5). The base must be `https`,
@@ -994,8 +1005,8 @@ own command and tells the remedies apart by `CliError::remedy`:
 |---|---|
 | nothing stored for the organization and patient (exit 3, `NoCredential`) | `SIGN_IN` |
 | a lapsed sign-in with no way to renew it, an ID token without this sign-in's nonce (exit 3, `CredentialRefused`) | `SIGN_IN_AGAIN` |
-| a stored session that does not read (`Keychain`) | `CLEAR_AND_SIGN_IN_AGAIN` |
-| a stored session in a newer format (`Keychain`) | `UPDATE` |
+| a stored session that does not read (`Keychain`, reason `CredentialUnreadable`) | `CLEAR_AND_SIGN_IN_AGAIN` |
+| a stored session in a newer format (`Keychain`, no reason) | `UPDATE` |
 | a 429 or a 5xx for the SMART configuration or the CapabilityStatement (exit 5) | `TRY_AGAIN` |
 
 `SIGN_IN_AGAIN` and `TRY_AGAIN` are spelled as `pk_med_fhir::outcome`'s, so
@@ -1059,7 +1070,9 @@ one match serves both crates.
    confidential: `ClientAuth::SecretBasic` with the secret the CLI reads
    from its keychain (Kaiser's claims API), never from argv.
 5. **Store** the session in the profile's `ProfileSessions` (§3.2). With a
-   window, `pk_cli_auth::profile::browser_signin` runs the whole sign-in: the
+   window, first ask `ProfileSessions::before_signin`, so a keychain that does
+   not give the vault's key stops the command before anyone signs in. Then
+   `pk_cli_auth::profile::browser_signin` runs the whole sign-in: the
    window and steps 3 and 4 are its `capture`, and its `store` calls
    `save`. Without one, call `RefreshLock::before_signin` before step 3 and
    `save` inside `pk_cli_auth::profile::store_signin`. Either way a sign-in
@@ -1105,8 +1118,10 @@ them, so relabelling moves nothing.
 `~/.config/<bin>/vault/`, owner-only, under one keychain item). The whole
 CLI reads that one item, the vault's key, however many profiles and
 sign-ins it keeps, so a newly built or upgraded binary asks macOS once
-rather than once per sign-in. `accounts()` lists the profile's sessions;
-`Vault::remove_owned` is `profiles remove`'s. `configured` reads the
+rather than once per sign-in. `accounts()` lists the profile's sessions.
+`profiles remove` calls `ProfileSessions::remove` in a CLI whose server has a
+revocation endpoint (Signing out, below), and `Vault::remove_owned` in any
+other. `configured` reads the
 config's profiles as they are. `save` calls it and stores nothing for a
 profile that was removed since the command read `stored`. A `Renewer` and
 `migrate_sessions` ask the same (`SessionStore::may_save`) under the refresh
@@ -1118,6 +1133,31 @@ reads one item and a profile's listing never includes them. The account,
 not the entry name, is the `session` a `PatientContext` names (§1.3); the
 profile is the command's.
 
+**Nothing, held or lost.** `SessionStore::held(account)` is cli-common's
+`Held`: nothing stored, a session, or one that can never be read (the vault's
+key is gone, the entry is damaged). Only those may be removed or replaced. An
+error is none of them, whatever its exit code: the keychain did not give the key
+(`CliError::key_not_given`: denied is 1, refused or not answered 3, out of reach
+5), or a newer release wrote the session (remedy `UPDATE`). A command stops on
+it with nothing changed, and `auth status` returns it rather than say signed
+out. `load` is `held` with a lost one as an error. A store of the CLI's own
+passes `held` on and keeps each error's `reason`.
+
+**Signing out.** A CLI whose server has a revocation endpoint calls
+`ProfileSessions::sign_out` for `auth logout` and `ProfileSessions::remove` in
+`ProfileHost::remove_data`. Both are cli-common's `SignOut` (its DESIGN.md §2.5,
+Ending a sign-in): each sign-in is ended while it is still stored, then deleted
+under the refresh lock, and what a renewal or another sign-in stored meanwhile
+is deleted and ended too. The CLI gives `end`, which revokes one session and
+says whether the server confirmed it, and `also`, which deletes its index row.
+`SmartSession::same_sign_in` says which sessions end together: those with the
+same refresh token or the same access token. A server that gives a new refresh
+token at each renewal leaves nothing to tell them by, and an access token a
+registered client signed for outlives the revocation of the one before. Both
+are revoked then. `remove` needs the vault's key, since an entry's name is sealed with
+it: with the key lost it changes nothing and `auth reset` is the way out. A CLI
+whose server has nothing to revoke at deletes inside `RefreshLock::forget`.
+
 **Moving in.** `migrate_sessions(&CredentialStore::for_binary(bin),
 &sessions, &accounts, &lock)` moves sessions kept the old way, one keychain
 item at `account()` each, into a profile, under the refresh lock and with
@@ -1125,7 +1165,8 @@ no network. Per account, an old item the profile does not hold, or one
 newer than the profile's copy by when its tokens were obtained, has its
 text copied, read back, compared, and only then deleted, so a failure
 leaves it for the next run; an older or unreadable one is deleted and the
-profile's copy kept. It is idempotent, and a run with nothing left to move
+profile's copy kept. A session on either side that a newer release wrote stops
+the move, and so does a keychain that does not give an item or the key. It is idempotent, and a run with nothing left to move
 only looks up absent items. `SessionStore` stays implemented for `CredentialStore` for that
 reading. Each old item read by a newly built binary costs one macOS dialog,
 once; test and sandbox sign-ins are deleted beforehand rather than moved,
@@ -1187,6 +1228,7 @@ patient's id.
 |---|---|
 | `format` | the item's shape, `SESSION_FORMAT` (1). Every write stamps the writer's own format, whatever format the item was read with. A release refuses an item with a newer format ("written by a newer release of this CLI", remedy `UPDATE`) rather than read it in its own shape and write it back. An item without one is format 1 |
 | `organization`, `patient`, `fhir_user` | who the sign-in is for |
+| `sign_in_id` | a random id of the sign-in, kept by each renewal; a session an earlier release stored gets one at its next renewal (§3.3) |
 | `fhir_base`, `issuer`, `token_endpoint` | where it was made; renewal reads these, not a fresh discovery |
 | `client_id` | the client the tokens were issued to |
 | `scope` | the scope asked for; the scope granted is `tokens.scope` |
@@ -1205,8 +1247,19 @@ patient's id.
   expires within 60 s, it first renews it under the refresh lock: it reads
   the item again, renews only if it is still due, and stores the result
   before releasing the lock. Two processes never spend one refresh token.
-- `after_refusal(account, refused_access_token, now)` renews after a 401,
-  unless another process already replaced the refused token.
+  It is how a command starts.
+- `keep_fresh(&held, now)` is the same for the session the command has, before
+  a later request. In date, it is returned and nothing is read.
+- `after_refusal(&held, now)` renews after a 401 on `held`'s access token,
+  unless another process already replaced it.
+- **A command stays with the account it started for.** Another command can sign
+  the profile in meanwhile. What is read under the lock is compared with `held`
+  (`SmartSession::same_account`: the organization, the FHIR base, and the
+  patient, or with none named the `fhirUser`). Where the server names neither,
+  only a renewal of the same sign-in passes, told by its `sign_in_id`; without
+  an id on both sides only the same tokens do. Another account's is exit 3,
+  `Reason::AccountMismatch`, with nothing sent or stored. So a command keeps the
+  session it was given and passes it back, rather than call `fresh` again.
 - `renew(account, now)` renews now, due or not, unless another process
   renewed since it read the item: the first grant after a registration
   (§3.4).
@@ -1238,6 +1291,8 @@ patient's id.
 | Condition | Exit | `Reason` |
 |---|---|---|
 | nothing stored at the account | 3 | `NoCredential` |
+| another account's session is stored there since the command started | 3 | `AccountMismatch` |
+| the keychain did not give the vault's key: denied, refused or not answered, out of reach | 1, 3, 5 | `KeyNotRead`, `KeyNotRead`, `KeychainUnreachable` |
 | lapsed, and no refresh token or registered client | 3 | `CredentialRefused` |
 | the renewer's client is not the session's, or the signer's key is not the registered one | 1 | |
 | the token endpoint refuses | as `pk_cli_auth::oauth::refusal` maps it (`invalid_grant` is 3, `CredentialRefused`) | |
@@ -1612,10 +1667,10 @@ them at run time.
 Pin a tag, never a branch or a path:
 
 ```toml
-pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
-pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }
-pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
-pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["test-util"] for §4.6
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
+pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }
+pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
+pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }   # features = ["test-util"] for §4.6
 ```
 
 Each medical-common tag pins one cli-common tag for every `pk-cli-*` crate,
@@ -1665,3 +1720,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.14 | v0.40.0 |
 | v0.6.15 | v0.51.0 |
 | v0.6.16 | v0.55.0 |
+| v0.6.17 | v0.56.0 |

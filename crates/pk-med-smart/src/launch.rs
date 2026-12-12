@@ -230,6 +230,7 @@ impl SmartSignIn {
             organization: organization.to_string(),
             patient: context.patient,
             fhir_user: context.fhir_user,
+            sign_in_id: Some(random_token(16)?),
             fhir_base: self.fhir_base.clone(),
             issuer: self.config.issuer.clone(),
             token_endpoint: self.config.token_endpoint.clone(),

@@ -12,11 +12,17 @@
 //!    the number of sign-ins. [`migrate_sessions`] moves sessions kept one
 //!    keychain item each into a profile. Feature `browser` opens the
 //!    sign-in in the profile's own Chrome profile ([`SignInWindow`]).
-//! 4. Before each use, [`Renewer::fresh`] renews a lapsed token under the
-//!    refresh lock: a refresh token, or a registered client's signed
-//!    JWT-bearer grant. [`register_dynamic_client`] registers the client and
-//!    returns the session to store; [`Renewer::renew`] makes its first grant
-//!    ([`JwtSigner`]; feature `rsa` adds an RS384 key, `RsaKey`).
+//! 4. A command starts with [`Renewer::fresh`], which renews a lapsed token
+//!    under the refresh lock: a refresh token, or a registered client's signed
+//!    JWT-bearer grant. It keeps the session it was given. Before a later
+//!    request it calls [`Renewer::keep_fresh`] with it, and after a 401
+//!    [`Renewer::after_refusal`], so it never goes on as another patient.
+//!    [`register_dynamic_client`] registers the client and returns the session
+//!    to store; [`Renewer::renew`] makes its first grant ([`JwtSigner`]; feature
+//!    `rsa` adds an RS384 key, `RsaKey`).
+//! 5. [`ProfileSessions::sign_out`] and [`ProfileSessions::remove`] end a
+//!    sign-in at the server and delete it, for `auth logout` and `profiles
+//!    remove` of a CLI whose server has a revocation endpoint.
 //!
 //! A CLI's `registration` command prints a [`Registration`], what to enter
 //! in the vendor's developer form, one per registration; a command with no
@@ -50,8 +56,8 @@ pub use assertion::{
 };
 pub use discovery::{discover, SmartConfiguration};
 pub use launch::{begin, LaunchRequest, SmartApp, SmartSignIn};
-pub use pk_cli_auth::vault::Migration;
-pub use profiles::{migrate_sessions, ProfileSessions};
+pub use pk_cli_auth::vault::{Held, Migration};
+pub use profiles::{migrate_sessions, ProfileRemoved, ProfileSessions};
 pub use quirks::{NoQuirks, VendorQuirks};
 pub use register::{jwt_bearer_tokens, register_dynamic_client};
 pub use registration::{

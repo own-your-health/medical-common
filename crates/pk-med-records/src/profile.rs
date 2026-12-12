@@ -8,14 +8,17 @@ use pk_cli_core::CliError;
 
 pub use source::{refuse_profile, require_source, NoHelp, RecordsSource, SourceFlags, SourceHelp};
 
-/// Whether a CLI kept sign-ins before it had profiles, and so has
-/// `profiles migrate <NAME>` to move them into one.
+/// Whether a CLI kept sign-ins before it had profiles, and so has a
+/// `profiles migrate <NAME> …` to move them into one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EarlierSignIns {
     /// It has had profiles from its first release.
     Never,
-    /// `profiles migrate <NAME>` moves them.
-    Migrate,
+    /// `profiles migrate <NAME> <these arguments>` moves the ones it names:
+    /// `--org <ORG> --patient <ID>`. A profile is one login, and the earlier
+    /// sign-ins can be several people's, so the remedy never offers a command
+    /// that moves them all into one profile.
+    Migrate(&'static str),
 }
 
 /// The profile named by `given`, the `--profile` flag, which must be
@@ -34,7 +37,10 @@ pub fn require_profile(
     earlier: EarlierSignIns,
 ) -> Result<StoredProfile, CliError> {
     let name = profile::require_without_adopt(given, configured, bin).map_err(|e| {
-        if earlier == EarlierSignIns::Never || !configured.is_empty() {
+        let EarlierSignIns::Migrate(which) = earlier else {
+            return e;
+        };
+        if !configured.is_empty() {
             return e;
         }
         let name = match given.filter(|g| !g.is_empty()).map(ProfileName::parse) {
@@ -45,8 +51,8 @@ pub fn require_profile(
         };
         let add = e.remedy().unwrap_or_default().to_string();
         e.with_remedy(format!(
-            "{add}, or, if {bin} was signed in before it had profiles, move those sign-ins into \
-             one with `{bin} profiles migrate {name}`"
+            "{add}, or, if {bin} was signed in before it had profiles, move that login's sign-ins \
+             into it with `{bin} profiles migrate {name} {which}`"
         ))
     })?;
     configured.stored(&name)
@@ -55,6 +61,8 @@ pub fn require_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const WHICH: &str = "--org <ORG> --patient <ID>";
 
     fn configured(names: &[&str]) -> Profiles {
         let mut p = Profiles::new();
@@ -84,7 +92,7 @@ mod tests {
     #[test]
     fn a_missing_name_lists_the_profiles_and_a_lone_one_is_not_picked() {
         for given in [None, Some("")] {
-            let (text, _) = refused(given, &["adult1"], EarlierSignIns::Migrate);
+            let (text, _) = refused(given, &["adult1"], EarlierSignIns::Migrate(WHICH));
             assert!(
                 text.contains("--profile") && text.contains("adult1"),
                 "{text}"
@@ -102,10 +110,10 @@ mod tests {
                 add.contains(&format!("`athena profiles add {name}`")) && !add.contains("migrate"),
                 "{add}"
             );
-            let (_, migrate) = refused(given, &[], EarlierSignIns::Migrate);
+            let (_, migrate) = refused(given, &[], EarlierSignIns::Migrate(WHICH));
             assert!(migrate.starts_with(&add), "{migrate}");
             assert!(
-                migrate.contains(&format!("`athena profiles migrate {name}`")),
+                migrate.contains(&format!("`athena profiles migrate {name} {WHICH}`")),
                 "{migrate}"
             );
             assert!(!migrate.contains("adopt"), "{migrate}");
@@ -119,7 +127,7 @@ mod tests {
             Some("Adult One"),
             &configured(&[]),
             "athena",
-            EarlierSignIns::Migrate,
+            EarlierSignIns::Migrate(WHICH),
         )
         .unwrap_err();
         assert_eq!(e.exit_code(), 2);

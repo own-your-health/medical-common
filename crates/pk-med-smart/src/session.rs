@@ -6,7 +6,8 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard};
 
 use pk_cli_auth::oauth::{TokenResponse, TokenSet};
-use pk_cli_core::CliError;
+use pk_cli_auth::vault::{Held, KEY_UNUSABLE};
+use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::{CredentialStore, Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -54,6 +55,12 @@ pub struct SmartSession {
     /// the ID token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fhir_user: Option<String>,
+    /// A random id of this sign-in, which each renewal keeps. It tells two
+    /// people's sign-ins apart where the server names neither the patient nor
+    /// the person ([`same_account`](Self::same_account)). Absent from one that
+    /// a release before v0.6.17 stored, until its next renewal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_id: Option<String>,
     /// The FHIR base signed in to, normalized.
     pub fhir_base: String,
     /// The discovered issuer.
@@ -102,6 +109,49 @@ impl SmartSession {
     /// registered client that signs its own grant.
     pub fn renewable(&self) -> bool {
         self.tokens.refresh_token.is_some() || self.dynamic_client.is_some()
+    }
+
+    /// Whether `other` reads the same patient at the same server: a renewal
+    /// of this sign-in, or a new one for the same patient. A command that
+    /// started with one goes on with the other, and with no third
+    /// ([`crate::Renewer`]). A sign-in whose launch context named no patient
+    /// is told apart by the person signed in. When the server named neither,
+    /// only a renewal of this very sign-in is the same
+    /// ([`sign_in_id`](Self::sign_in_id)), and without an id only the same
+    /// tokens are: another sign-in could be anyone's.
+    pub fn same_account(&self, other: &SmartSession) -> bool {
+        // An empty name names no one.
+        fn name(s: &Option<String>) -> Option<&str> {
+            s.as_deref().filter(|s| !s.is_empty())
+        }
+        let (patient, person) = (name(&self.patient), name(&self.fhir_user));
+        self.organization == other.organization
+            && self.fhir_base == other.fhir_base
+            && patient == name(&other.patient)
+            && (patient.is_some() || person == name(&other.fhir_user))
+            && (patient.or(person).is_some() || self.renewal_of(other))
+    }
+
+    fn renewal_of(&self, other: &SmartSession) -> bool {
+        match (&self.sign_in_id, &other.sign_in_id) {
+            (Some(a), Some(b)) => a == b,
+            _ => {
+                let (a, b) = (&self.tokens, &other.tokens);
+                a.access_token == b.access_token && a.refresh_token == b.refresh_token
+            }
+        }
+    }
+
+    /// Whether ending this one at the server ends `other` too
+    /// (`pk_cli_auth::sign_out::SignOut::same`): the same access token, or the
+    /// same refresh token. Any other is ended on its own: a server that gives a
+    /// new refresh token at each renewal leaves nothing to tell them by, and an
+    /// access token that a registered client signed for outlives the revocation
+    /// of the one before. RFC 7009 answers 200 for a token already dead.
+    pub fn same_sign_in(&self, other: &SmartSession) -> bool {
+        let (a, b) = (&self.tokens, &other.tokens);
+        a.access_token == b.access_token
+            || (a.refresh_token.is_some() && a.refresh_token == b.refresh_token)
     }
 }
 
@@ -224,7 +274,22 @@ impl LaunchContext {
 /// Where sessions are kept: the keychain ([`CredentialStore`]), or memory for
 /// a test ([`MemoryStore`]).
 pub trait SessionStore {
-    fn load(&self, account: &str) -> Result<Option<SmartSession>, CliError>;
+    /// What is stored at `account`: nothing, a session, or one that can never
+    /// be read ([`Held::Lost`]), which may only be removed or replaced. An
+    /// error is none of these: the keychain did not give the key
+    /// (`CliError::key_not_given`), or a newer release wrote the session.
+    /// Nothing may be removed or replaced over an error.
+    ///
+    /// A store that wraps another passes this on. One that reads for itself
+    /// must keep each error's `reason`, which is what tells the two apart.
+    fn held(&self, account: &str) -> Result<Held<SmartSession>, CliError>;
+
+    /// [`held`](Self::held), for a command that needs the session: a lost one
+    /// is an error.
+    fn load(&self, account: &str) -> Result<Option<SmartSession>, CliError> {
+        self.held(account)?.into_result()
+    }
+
     fn save(&self, session: &SmartSession) -> Result<(), CliError>;
     fn delete(&self, account: &str) -> Result<bool, CliError>;
 
@@ -237,10 +302,30 @@ pub trait SessionStore {
     fn may_save(&self) -> Result<(), CliError>;
 }
 
+/// What a read of a store gave, as a session: the text of one that does not
+/// read is lost, as an entry that does not decrypt is, and one a newer release
+/// wrote is an error.
+pub(crate) fn held_session(
+    read: Result<Option<Secret>, CliError>,
+) -> Result<Held<SmartSession>, CliError> {
+    let lost = |e: &CliError| matches!(e.reason(), Some(r) if r == KEY_UNUSABLE || r == Reason::CredentialUnreadable);
+    let session = match read {
+        Ok(None) => return Ok(Held::Nothing),
+        Ok(Some(text)) => decode_session(text.expose()),
+        Err(e) => Err(e),
+    };
+    match session {
+        Ok(session) => Ok(Held::Is(session)),
+        Err(e) if lost(&e) => Ok(Held::Lost(e)),
+        Err(e) => Err(e),
+    }
+}
+
 /// Read a stored session. The error names a line and a column, never a
 /// value (serde's own message would quote one: a token) and never the
-/// account (it holds the patient's id). A newer [`SmartSession::format`]
-/// is refused.
+/// account (it holds the patient's id). One that does not read has the reason
+/// `CredentialUnreadable`. A newer [`SmartSession::format`] is refused with no
+/// reason: it is not damaged, and only this release cannot use it.
 pub fn decode_session(text: &str) -> Result<SmartSession, CliError> {
     let session: SmartSession = serde_json::from_str(text).map_err(|e| {
         CliError::Keychain(format!(
@@ -248,6 +333,7 @@ pub fn decode_session(text: &str) -> Result<SmartSession, CliError> {
             e.line(),
             e.column()
         ))
+        .because(Reason::CredentialUnreadable)
         .with_remedy(remedy::CLEAR_AND_SIGN_IN_AGAIN)
     })?;
     if session.format > SESSION_FORMAT {
@@ -272,27 +358,42 @@ pub(crate) fn encode_session(session: &SmartSession) -> Result<Secret, CliError>
 }
 
 /// The keychain's error with the account, which holds the patient's id, put
-/// as `smart/<organization>/…`.
+/// as `smart/<organization>/…`. Its exit code, reason and remedy stay: they
+/// tell a key that was not given from a session that is lost.
 pub(crate) fn without_account(e: CliError, account: &str) -> CliError {
-    let text = e.to_string();
-    if !text.contains(account) {
+    let remedy = e.remedy().unwrap_or_default();
+    if !e.message().contains(account) && !remedy.contains(account) {
         return e;
     }
     let shown = match account.rsplit_once('/') {
         Some((head, _)) => format!("{head}/…"),
         None => "a SMART session".to_string(),
     };
-    CliError::Keychain(text.replace(account, &shown))
+    let put = |text: &str| text.replace(account, &shown);
+    let message = put(e.message());
+    let mut said = match e.base() {
+        CliError::Usage(_) => CliError::Usage(message),
+        CliError::Auth(_) => CliError::Auth(message),
+        CliError::NotFound(_) => CliError::NotFound(message),
+        CliError::Upstream(_) => CliError::Upstream(message),
+        CliError::ConfirmationRequired(_) => CliError::ConfirmationRequired(message),
+        CliError::Keychain(_) => CliError::Keychain(message),
+        CliError::Other(_) | CliError::Detailed(_) => CliError::Other(message),
+    };
+    if let Some(reason) = e.reason() {
+        said = said.because(reason);
+    }
+    match e.remedy() {
+        Some(remedy) => said.with_remedy(put(remedy)),
+        None => said,
+    }
 }
 
 /// One keychain item per session, written and read as JSON here rather than
 /// through `get_json`, whose errors name the account and quote values.
 impl SessionStore for CredentialStore {
-    fn load(&self, account: &str) -> Result<Option<SmartSession>, CliError> {
-        let Some(text) = self.get(account).map_err(|e| without_account(e, account))? else {
-            return Ok(None);
-        };
-        decode_session(text.expose()).map(Some)
+    fn held(&self, account: &str) -> Result<Held<SmartSession>, CliError> {
+        held_session(self.get(account).map_err(|e| without_account(e, account)))
     }
 
     fn save(&self, session: &SmartSession) -> Result<(), CliError> {
@@ -330,11 +431,11 @@ impl MemoryStore {
 }
 
 impl SessionStore for MemoryStore {
-    fn load(&self, account: &str) -> Result<Option<SmartSession>, CliError> {
-        self.items()
+    fn held(&self, account: &str) -> Result<Held<SmartSession>, CliError> {
+        held_session(Ok(self
+            .items()
             .get(account)
-            .map(|text| decode_session(text.expose()))
-            .transpose()
+            .map(|text| Secret::new(text.expose()))))
     }
 
     fn save(&self, session: &SmartSession) -> Result<(), CliError> {
@@ -425,5 +526,68 @@ mod tests {
         let text = err.to_string();
         assert!(!text.contains("111111111"), "{text}");
         assert!(text.contains("smart/org-1/…"), "{text}");
+    }
+
+    #[test]
+    fn a_keychain_error_keeps_what_tells_it_apart() {
+        let account = account("org-1", "111111111");
+        let e = CliError::Auth(format!("macOS refused the read of `{account}`"))
+            .because(Reason::KeyNotRead)
+            .with_remedy(format!("allow the read of {account}"));
+        let put = without_account(e, &account);
+        assert_eq!(put.exit_code(), 3);
+        assert!(put.key_not_given());
+        assert_eq!(put.message(), "macOS refused the read of `smart/org-1/…`");
+        assert_eq!(put.remedy(), Some("allow the read of smart/org-1/…"));
+        assert!(held_session(Err(put)).is_err());
+    }
+
+    #[test]
+    fn two_sign_ins_are_told_apart_by_what_the_server_gave() {
+        let one = decode_session(&stored(1)).unwrap();
+        let mut other = one.clone();
+        other.tokens.access_token = "synthetic-second".into();
+        assert!(one.same_sign_in(&one.clone()) && !one.same_sign_in(&other));
+        // Two tokens a registered client signed for: ending one leaves the other.
+        let client = || {
+            Some(DynamicClient::new(
+                "c-1",
+                "RS384",
+                None,
+                Secret::new("synthetic"),
+            ))
+        };
+        let (mut a, mut b) = (one.clone(), other.clone());
+        a.dynamic_client = client();
+        b.dynamic_client = client();
+        assert!(!a.same_sign_in(&b));
+        other.tokens.refresh_token = Some("synthetic-refresh".into());
+        assert!(!one.same_sign_in(&other));
+        let mut renewed = other.clone();
+        renewed.tokens.access_token = "synthetic-third".into();
+        assert!(other.same_sign_in(&renewed));
+    }
+
+    #[test]
+    fn a_sign_in_that_names_no_one_is_only_ever_itself() {
+        let mut one = decode_session(&stored(1)).unwrap();
+        let mut other = one.clone();
+        other.tokens.access_token = "synthetic-second".into();
+        assert!(one.same_account(&other), "the same patient");
+        for none in [Some(String::new()), None] {
+            (one.patient, other.patient) = (none.clone(), none);
+            assert!(one.same_account(&one.clone()) && !one.same_account(&other));
+        }
+        one.sign_in_id = Some("a".into());
+        assert!(!one.same_account(&other) && !other.same_account(&one));
+        other.sign_in_id = Some("b".into());
+        assert!(!one.same_account(&other));
+        other.sign_in_id = Some("a".into());
+        assert!(one.same_account(&other), "a renewal");
+        other.fhir_user = Some("Person/one".into());
+        assert!(!one.same_account(&other));
+        one.fhir_user = Some("Person/one".into());
+        other.sign_in_id = None;
+        assert!(one.same_account(&other), "the same person");
     }
 }
