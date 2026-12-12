@@ -31,11 +31,19 @@ Breaking:
   `migrate_sessions` before it moves an item.
 - `SignInWindow::open` and `open_at` take the profile's `StorageName`.
 
-What changes for a user of a CLI that takes this up: `profiles add` and
-`remove` print `profile-change/v1` in place of `profile-add/v1` and
-`profile-remove/v1`; `add` of a configured name is exit 2, where it was 0;
-`remove` of an unknown name is exit 2, where most CLIs gave 4; and their
-text goes to stderr.
+What changes for a user of a CLI that takes this up:
+
+- **An older release refuses the config** (exit 1) once a profile was added
+  (`profiles add`, or a `migrate` into a new one) or renamed on the new one. cli-common DESIGN.md §2.5, "Going back to
+  an older release", has the steps.
+- **A config made anew does not find the sign-ins of the one it replaces**, even
+  with the same profile names: each profile signs in again. `profiles leftovers`
+  lists what the earlier one left, and what any other config still uses.
+- `profiles add` and `remove` print `profile-change/v1` in place of
+  `profile-add/v1` and `profile-remove/v1`, and their text goes to stderr.
+- `add` of a configured name is exit 2, where it was 0. `remove` of an unknown
+  name is exit 2, where most CLIs gave 4.
+- `--files` is exit 2 on a command that reads no records.
 
 ## v0.6.15 — 2026-12-12
 

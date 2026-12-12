@@ -61,7 +61,7 @@ profile in `info` (`profiles: ["health-records/v1", "documents/v1"]`).
 <bin> profiles add <NAME>                                   # one profile per login (below)
 <bin> profiles rename <FROM> <TO>                           # its sign-ins and settings stay as they are
 <bin> profiles remove <NAME>                                # its sign-ins, browser profile and config; asks first
-<bin> profiles leftovers [--remove <STORAGE_NAME>]          # what no profile has
+<bin> profiles leftovers [--remove <STORAGE_NAME>]          # what no profile of this config has (below)
 <bin> profiles migrate <NAME>                               # sign-ins kept before profiles, into <NAME>
 <bin> orgs list                                             # org-list/v1
 <bin> orgs search <TEXT>                                    # org-list/v1
@@ -174,7 +174,8 @@ its DESIGN.md §2.5).
 
   `require_source` is that rule, and gives a `RecordsSource`. The other
   checks are `SourceFlags::login` for a command about a sign-in, `files` for
-  one that reads only files, and `refuse` for one that takes neither.
+  one that reads only files, and `refuse` for one that takes neither, where
+  either flag is exit 2.
 
   With `--files`, nothing reads the keychain or the vault, and no request is
   made. The stream header's `method` is `portal` (§1.4) and its
@@ -202,7 +203,8 @@ its DESIGN.md §2.5).
     or to one that is, `remove` of one that is not, and `leftovers --remove`
     of a storage name a profile has. Exit 4: `leftovers --remove` of one
     nothing is kept under. Exit 6: either removal without `--force` where it
-    cannot ask, checked before the name is looked up.
+    cannot ask, checked before the name is looked up. From cli-common v0.55.0
+    a reserved name (below) is exit 2 as a profile's new name.
   - What a CLI keeps for a profile is keyed by the profile's storage name: its
     vault entries (§3.2), its browser profile, and its rows in an index of
     the CLI's own. A rename changes the config alone. A profile added again
@@ -223,8 +225,22 @@ its DESIGN.md §2.5).
     before storage names, which could otherwise open another account's
     sign-in after a rename. Going back to such a release is cli-common
     DESIGN.md §2.5, "Going back to an older release".
-  - `profiles list` may add fields of the CLI's own to `profile-list/v1`
-    (athena's `unassigned`).
+  - `profiles leftovers` lists what no profile of *this config* has. The vault
+    and the browser profiles are the binary's, so a listed name can be a
+    profile of another `--config`, with its sign-in. `--json`, `--quiet` and
+    `--force` give no warning of it. Nothing removes one unattended: a person
+    who knows of every config runs `leftovers --remove`.
+  - A CLI whose vault has other entries with a `/` (`upload/…`, a sign-in
+    from before profiles) names their first part, so that they are not taken
+    for a profile's. With cli-common v0.54.0 it gives it to `vault_leftovers`,
+    which covers `leftovers` alone. From v0.55.0 it names it in
+    `ProfileHost::reserved_names`, which covers `remove` too (exit 1 for a
+    profile stored under it, unless the CLI can tell the entries apart), and
+    gives `vault_leftovers` no prefix that is not named there.
+  - A CLI may add fields of its own to `profile-list/v1` (athena's
+    `unassigned`). `run_without_adopt` prints the plain list, and
+    `ProfileHost` has no way to add to it. So the CLI handles
+    `ProfilesWithoutAdopt::List` itself and passes only the other variants on.
 - `pk_med_records::test_util::commands` (feature `test-util`) is the tests of
   these rules. A CLI gives it a table of every command with what it needs,
   and its binary. They fail for a command that is not in the table, one that
@@ -292,7 +308,7 @@ sign-in for. `patients list` emits `Paged<PatientContext>` (`patient-list/v1`,
 | `member_role` | optional | `subscriber` or `dependent` |
 | `fhir_user` | optional | the signed-in user's `fhirUser` (`Patient/…`, `RelatedPerson/…`) |
 | `name` | optional | the name the source shows, for the person's own terminal; never in a fixture, a log or an error message, and never copied into `label` |
-| `session` | optional | the sign-in's account, `smart/<org>/<patient>` (`pk_med_smart::account`, §3.2), never the token. An opaque handle: the CLI finds the session by it within the profile the command ran as, in the vault entry `<profile>/<org>/<patient>`, or for a CLI before profiles in the keychain item of that name |
+| `session` | optional | the sign-in's account, `smart/<org>/<patient>` (`pk_med_smart::account`, §3.2), never the token. An opaque handle: the CLI finds the session by it within the profile the command ran as, in the vault entry `<storage name>/<org>/<patient>` (§3.2), or for a CLI before profiles in the keychain item of that name |
 
 A CLI that maps a non-FHIR source derives `id` itself. The id names the
 person at the source, not the sign-in:

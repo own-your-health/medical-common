@@ -49,7 +49,7 @@ pub enum Needs {
     Records,
     /// `--files <DIR>`, and it refuses `--profile`.
     Files,
-    /// Neither: it uses no sign-in and reads no records.
+    /// Neither, and it refuses both: it uses no sign-in and reads no records.
     Nothing,
 }
 
@@ -66,6 +66,7 @@ pub struct Commands {
     old_files_keys: Vec<&'static str>,
     reads_a_sign_in: &'static [&'static str],
     makes_a_request: &'static [&'static str],
+    failing_config: Vec<(&'static str, &'static str)>,
 }
 
 /// The tests of a CLI's [`Commands`](crate::test_util::commands::Commands),
@@ -101,6 +102,7 @@ impl Commands {
             old_files_keys: Vec::new(),
             reads_a_sign_in: &["auth", "status", "--profile", "adult1"],
             makes_a_request: &["self-update", "--check"],
+            failing_config: Vec::new(),
         }
     }
 
@@ -128,6 +130,14 @@ impl Commands {
     /// `self-update --check`.
     pub fn makes_a_request(mut self, line: &'static [&'static str]) -> Self {
         self.makes_a_request = line;
+        self
+    }
+
+    /// A `config` command whose row cannot succeed in an empty home (`config
+    /// set` in a CLI with no key left to set), and what its error says. Every
+    /// other one must succeed.
+    pub fn failing_config(mut self, path: &'static str, says: &'static str) -> Self {
+        self.failing_config.push((path, says));
         self
     }
 
@@ -249,16 +259,25 @@ impl Commands {
         let sandbox = Sandbox::new(self, &["adult1"]);
         let records = sandbox.records();
         let both = ["--profile", "adult1", "--files", &records];
+        let (profile, files) = both.split_at(2);
         for (path, args, needs) in self.rows {
-            let flags = match needs {
-                Nothing => &both[..2],
-                _ if self.reads_files() => &both[..],
-                _ => continue,
+            // The flags given, and the one the error names.
+            let cases = match needs {
+                Nothing => vec![(profile, "--profile"), (files, "--files")],
+                Files => vec![(&both[..], "--profile")],
+                Login | Records => vec![(&both[..], "--files")],
             };
-            let run = line(path, args, flags);
-            let out = sandbox.run(&run, &[]);
-            assert_eq!(out.status.code(), Some(2), "{run:?}: {}", stderr(&out));
-            assert!(!sandbox.requested(), "{run:?}");
+            for (flags, refused) in cases {
+                if flags.contains(&"--files") && !self.reads_files() {
+                    continue;
+                }
+                let run = line(path, args, flags);
+                let out = sandbox.run(&run, &[]);
+                let text = stderr(&out);
+                assert_eq!(out.status.code(), Some(2), "{run:?}: {text}");
+                assert!(text.contains(refused), "{run:?}: {text}");
+                assert!(!sandbox.requested(), "{run:?}");
+            }
         }
     }
 
@@ -295,7 +314,9 @@ impl Commands {
     /// file then holds the key that stops one (`NEWER_KEY`), after `profiles
     /// add` and `rename` and after each `config` command of the table. Only
     /// `ConfigStore` writes that key: this fails for a CLI that writes the
-    /// file itself.
+    /// file itself. A `config` command that failed may have written nothing,
+    /// so each must succeed, or fail as [`failing_config`](Self::failing_config)
+    /// says.
     pub fn an_older_release_refuses_a_config_with_a_new_profile(&self) {
         let sandbox = Sandbox::new(self, &[]);
         let change = |run: &[&str]| {
@@ -324,7 +345,21 @@ impl Commands {
         }
         for (path, args, _) in self.rows.iter().filter(|r| r.0.starts_with("config ")) {
             let run = line(path, args, &[]);
-            sandbox.run(&run, &[]);
+            // clap's error is exit 2, as the CLI's own are.
+            let words = std::iter::once(self.bin()).chain(run.iter().copied());
+            if let Err(e) = self.tree.clone().try_get_matches_from(words) {
+                panic!("{run:?} does not parse, so its row tests nothing: {e}");
+            }
+            let out = sandbox.run(&run, &[]);
+            let text = stderr(&out);
+            match self.failing_config.iter().find(|(p, _)| p == path) {
+                Some((_, says)) => assert!(
+                    !out.status.success() && text.contains(says),
+                    "{run:?} should fail with `{says}`: {} {text}",
+                    out.status
+                ),
+                None => assert!(out.status.success(), "{run:?}: {text}"),
+            }
             assert_eq!(stored(name, &run), storage, "after {run:?}");
         }
     }

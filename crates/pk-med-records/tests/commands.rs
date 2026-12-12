@@ -21,7 +21,7 @@ use pk_med_records::test_util::commands::{
     Needs::{Files, Login, Nothing, Records},
     Row,
 };
-use pk_med_records::{require_source, EarlierSignIns, SourceFlags, SourceHelp};
+use pk_med_records::{refuse_profile, require_source, EarlierSignIns, SourceFlags, SourceHelp};
 use serde::{Deserialize, Serialize};
 
 struct Help;
@@ -66,6 +66,7 @@ enum AuthCmd {
 #[derive(Subcommand)]
 enum ConfigCmd {
     Set { note: String },
+    Unset { key: String },
 }
 
 /// The shared commands and one of the CLI's own, as athena has.
@@ -84,6 +85,7 @@ const TABLE: &[Row] = &[
     ("claims", &[], Records),
     ("check", &[], Files),
     ("config set", &["x"], Nothing),
+    ("config unset", &["x"], Nothing),
     ("profiles list", &[], Nothing),
     ("profiles add", &["adult9"], Nothing),
     ("profiles rename", &["adult1", "adult9"], Nothing),
@@ -151,7 +153,11 @@ fn cli(mut cli: Cli, bin: &str) -> Result<(), CliError> {
             }
         }
         Command::Config(ConfigCmd::Set { note }) => {
-            cli.source.refuse(bin, "config set")?;
+            if bin == LEAKY {
+                refuse_profile(cli.source.profile.as_deref(), bin, "config set")?;
+            } else {
+                cli.source.refuse(bin, "config set")?;
+            }
             if bin == RAW {
                 let mut config: Config = host.0.load()?;
                 config.note = note.clone();
@@ -163,6 +169,10 @@ fn cli(mut cli: Cli, bin: &str) -> Result<(), CliError> {
                 config.note = note.clone();
                 Ok(())
             })
+        }
+        Command::Config(ConfigCmd::Unset { key }) => {
+            cli.source.refuse(bin, "config unset")?;
+            Err(CliError::Usage(format!("no key `{key}`")))
         }
         Command::Claims => require_source(&cli.source, &profiles, bin, never).map(drop),
         Command::Check => cli.source.files(bin, "check", "statements").map(drop),
@@ -177,7 +187,11 @@ fn cli(mut cli: Cli, bin: &str) -> Result<(), CliError> {
 
 fn commands(bin: &'static str) -> Commands {
     let tree = Cli::command().name(bin);
-    Commands::new(std::env::current_exe().unwrap(), tree, TABLE).old_files_variable("OLD_FOLDER")
+    table(tree, TABLE).failing_config("config unset", "no key `x`")
+}
+
+fn table(tree: clap::Command, rows: &'static [Row]) -> Commands {
+    Commands::new(std::env::current_exe().unwrap(), tree, rows).old_files_variable("OLD_FOLDER")
 }
 
 type Test = (&'static str, fn(&Commands));
@@ -232,6 +246,22 @@ fn main() {
     }
     fails("a variable is read", || {
         commands(LEAKY).a_command_without_its_source_is_exit_2_before_any_work()
+    });
+    fails("a command ignores --files", || {
+        commands(LEAKY).a_source_the_command_does_not_take_is_exit_2()
+    });
+    fails("a config command fails", || {
+        table(Cli::command(), TABLE).an_older_release_refuses_a_config_with_a_new_profile()
+    });
+    fails("a config command fails for another reason", || {
+        table(Cli::command(), TABLE)
+            .failing_config("config unset", "locked")
+            .an_older_release_refuses_a_config_with_a_new_profile()
+    });
+    fails("a config command does not parse", || {
+        table(Cli::command(), &[("config unset", &[], Nothing)])
+            .failing_config("config unset", "")
+            .an_older_release_refuses_a_config_with_a_new_profile()
     });
     fails("the config is written without ConfigStore", || {
         commands(RAW).an_older_release_refuses_a_config_with_a_new_profile()

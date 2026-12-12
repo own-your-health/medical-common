@@ -141,7 +141,7 @@ impl<H> SourceFlags<H> {
     /// The folder of a command that reads only files (`import check`).
     /// `what` is what the owner downloads into it.
     pub fn files(&self, bin: &str, command: &str, what: &str) -> Result<PathBuf, CliError> {
-        self.refuse(bin, command)?;
+        refuse_profile(self.profile.as_deref(), bin, command)?;
         self.files.clone().ok_or_else(|| {
             CliError::Usage(format!(
                 "`{bin} {command}` needs `--files <DIR>`: the folder of {what}"
@@ -149,9 +149,16 @@ impl<H> SourceFlags<H> {
         })
     }
 
-    /// [`refuse_profile`].
+    /// For a command that takes neither source: `--profile` is exit 2
+    /// ([`refuse_profile`]), and so is `--files`. `command` is its path.
     pub fn refuse(&self, bin: &str, command: &str) -> Result<(), CliError> {
-        refuse_profile(self.profile.as_deref(), bin, command)
+        refuse_profile(self.profile.as_deref(), bin, command)?;
+        match self.files {
+            Some(_) => Err(CliError::Usage(format!(
+                "`{bin} {command}` reads no records and takes no --files"
+            ))),
+            None => Ok(()),
+        }
     }
 }
 
@@ -299,6 +306,17 @@ mod tests {
         let both = flags(Some("adult1"), Some("x"));
         assert_eq!(login(&both).unwrap_err().exit_code(), 2);
         assert_eq!(both.files("uhc", "check", "x").unwrap_err().exit_code(), 2);
+        for (given, named) in [
+            (flags(Some("adult1"), None), "--profile"),
+            (flags(None, Some("x")), "--files"),
+        ] {
+            let e = given.refuse("uhc", "config show").unwrap_err();
+            assert_eq!(e.exit_code(), 2);
+            assert!(e.message().contains(named), "{e}");
+        }
+        assert!(flags(None, None).refuse("uhc", "config show").is_ok());
+        let folder = flags(None, Some("x")).files("uhc", "check", "x").unwrap();
+        assert_eq!(folder, PathBuf::from("x"));
         let e = flags(None, None)
             .files("uhc", "check", "statements")
             .unwrap_err();
