@@ -228,12 +228,13 @@ pub trait SessionStore {
     fn save(&self, session: &SmartSession) -> Result<(), CliError>;
     fn delete(&self, account: &str) -> Result<bool, CliError>;
 
-    /// Whether the sessions may be changed now. A [`Renewer`](crate::Renewer)
-    /// asks while it holds the refresh lock, before it spends a refresh
-    /// token whose replacement it could not store.
-    fn may_change(&self) -> Result<(), CliError> {
-        Ok(())
-    }
+    /// Whether a session may be saved now: an error when its profile is gone
+    /// ([`ProfileSessions`](crate::ProfileSessions)). A
+    /// [`Renewer`](crate::Renewer) asks while it holds the refresh lock,
+    /// before it spends a refresh token whose replacement it could not
+    /// store. A store with no profiles answers `Ok(())`, and one that wraps
+    /// another passes the question on.
+    fn may_save(&self) -> Result<(), CliError>;
 }
 
 /// Read a stored session. The error names a line and a column, never a
@@ -303,6 +304,10 @@ impl SessionStore for CredentialStore {
     fn delete(&self, account: &str) -> Result<bool, CliError> {
         CredentialStore::delete(self, account).map_err(|e| without_account(e, account))
     }
+
+    fn may_save(&self) -> Result<(), CliError> {
+        Ok(())
+    }
 }
 
 /// Sessions in memory, for tests: nothing touches the keychain. It is
@@ -340,6 +345,10 @@ impl SessionStore for MemoryStore {
 
     fn delete(&self, account: &str) -> Result<bool, CliError> {
         Ok(self.items().remove(account).is_some())
+    }
+
+    fn may_save(&self) -> Result<(), CliError> {
+        Ok(())
     }
 }
 

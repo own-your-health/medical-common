@@ -2,15 +2,11 @@
 //! or `--files`, and nothing else.
 
 mod source;
-pub(crate) mod state;
 
-use pk_cli_config::profile::{self, ProfileName, Profiles};
+use pk_cli_config::profile::{self, ProfileName, Profiles, StoredProfile};
 use pk_cli_core::CliError;
 
-pub use source::{
-    require_source, Configured, FlagHelp, NoHelp, ProfileFlag, RecordsSource, SourceFlags,
-};
-pub use state::ProfileState;
+pub use source::{refuse_profile, require_source, NoHelp, RecordsSource, SourceFlags, SourceHelp};
 
 /// Whether a CLI kept sign-ins before it had profiles, and so has
 /// `profiles migrate <NAME>` to move them into one.
@@ -24,12 +20,11 @@ pub enum EarlierSignIns {
 
 /// The profile named by `given`, the `--profile` flag, which must be
 /// configured. A missing, empty, malformed or unknown name is exit 2, as
-/// cli-common's `profile::require` gives it.
+/// cli-common's `profile::require_without_adopt` gives it. With no profile
+/// configured, the remedy of a CLI that has `profiles migrate` names it too.
 ///
-/// With no profile configured, that function's remedy offers `profiles
-/// adopt`, a command of the CLIs that had one account before profiles. A
-/// `health-records/v1` CLI has no such command, so the remedy here names
-/// `profiles add`, and `profiles migrate` where there is one.
+/// What a command reads, writes or deletes for the profile is keyed by
+/// [`StoredProfile::storage`], never by its name.
 ///
 /// Call it before any keychain or network work.
 pub fn require_profile(
@@ -37,27 +32,24 @@ pub fn require_profile(
     configured: &Profiles,
     bin: &str,
     earlier: EarlierSignIns,
-) -> Result<ProfileName, CliError> {
-    let given = given.filter(|g| !g.is_empty());
-    let name = match given {
-        // A malformed name keeps its own error, which says what a name is.
-        Some(raw) => Some(ProfileName::parse(raw)?),
-        None => None,
-    };
-    profile::require(given, configured, bin).map_err(|e| {
-        if !configured.is_empty() {
+) -> Result<StoredProfile, CliError> {
+    let name = profile::require_without_adopt(given, configured, bin).map_err(|e| {
+        if earlier == EarlierSignIns::Never || !configured.is_empty() {
             return e;
         }
-        let name = name.as_ref().map_or("<NAME>", ProfileName::as_str);
-        let mut remedy = format!("add one with `{bin} profiles add {name}`");
-        if earlier == EarlierSignIns::Migrate {
-            remedy.push_str(&format!(
-                ", or, if {bin} was signed in before it had profiles, move those sign-ins into \
-                 one with `{bin} profiles migrate {name}`"
-            ));
-        }
-        e.with_remedy(remedy)
-    })
+        let name = match given.filter(|g| !g.is_empty()).map(ProfileName::parse) {
+            None => "<NAME>".to_string(),
+            Some(Ok(name)) => name.to_string(),
+            // Its own error says what a name is.
+            Some(Err(_)) => return e,
+        };
+        let add = e.remedy().unwrap_or_default().to_string();
+        e.with_remedy(format!(
+            "{add}, or, if {bin} was signed in before it had profiles, move those sign-ins into \
+             one with `{bin} profiles migrate {name}`"
+        ))
+    })?;
+    configured.stored(&name)
 }
 
 #[cfg(test)]
@@ -86,7 +78,7 @@ mod tests {
             "athena",
             EarlierSignIns::Never,
         );
-        assert_eq!(got.unwrap().as_str(), "adult1");
+        assert_eq!(got.unwrap().name().as_str(), "adult1");
     }
 
     #[test]
@@ -106,7 +98,10 @@ mod tests {
     fn with_no_profile_the_remedy_names_only_commands_the_cli_has() {
         for (given, name) in [(None, "<NAME>"), (Some("adult1"), "adult1")] {
             let (_, add) = refused(given, &[], EarlierSignIns::Never);
-            assert_eq!(add, format!("add one with `athena profiles add {name}`"));
+            assert!(
+                add.contains(&format!("`athena profiles add {name}`")) && !add.contains("migrate"),
+                "{add}"
+            );
             let (_, migrate) = refused(given, &[], EarlierSignIns::Migrate);
             assert!(migrate.starts_with(&add), "{migrate}");
             assert!(

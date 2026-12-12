@@ -31,9 +31,10 @@ adds `registration`, what to enter in a vendor's developer form, the
 missing-client error and the client status, one per registration from
 v0.6.9, which moves to cli-common v0.33.4 (§3.8); v0.6.10 moves to
 cli-common v0.33.5 (§5); v0.6.11 maps a provider's bills and names their
-code systems (`bill`, §1.10); v0.6.12 moves to cli-common v0.37.5, v0.6.13 to v0.39.1 and v0.6.14 to v0.40.0 (§5); v0.6.15 moves to cli-common v0.51.0 (§5) and drops the environment's `--profile` and `--files` fallbacks (§1.1); v0.6.16 adds the
-flags and the check of a command's source, the `profiles` subcommand with
-`rename`, the guard of a profile's sign-in and the tests of a command table (§1.1).
+code systems (`bill`, §1.10); v0.6.12 moves to cli-common v0.37.5, v0.6.13 to v0.39.1 and v0.6.14 to v0.40.0 (§5); v0.6.15 moves to cli-common v0.51.0 (§5) and drops the environment's `--profile` and `--files` fallbacks (§1.1); v0.6.16 moves to
+cli-common v0.54.0 (§5), takes its `profiles` subcommand, keys a profile's
+sessions by its storage name (§3.2) and adds the `--files` flag with its
+check and the tests of a command table (§1.1).
 §3.6 says why no portal sign-in is scripted.
 
 This document is the specification of the profile, in the style of
@@ -58,8 +59,9 @@ profile in `info` (`profiles: ["health-records/v1", "documents/v1"]`).
 ```text
 <bin> profiles list                                         # profile-list/v1
 <bin> profiles add <NAME>                                   # one profile per login (below)
-<bin> profiles rename <FROM> <TO>                           # all that is kept for it, to a new name (below)
+<bin> profiles rename <FROM> <TO>                           # its sign-ins and settings stay as they are
 <bin> profiles remove <NAME>                                # its sign-ins, browser profile and config; asks first
+<bin> profiles leftovers [--remove <STORAGE_NAME>]          # what no profile has
 <bin> profiles migrate <NAME>                               # sign-ins kept before profiles, into <NAME>
 <bin> orgs list                                             # org-list/v1
 <bin> orgs search <TEXT>                                    # org-list/v1
@@ -150,14 +152,12 @@ its DESIGN.md §2.5).
   picked: a missing or unknown one is a usage error
   (exit 2) listing the configured ones, or, with none, naming
   `<bin> profiles add <NAME>`, and `<bin> profiles migrate <NAME>` in a CLI
-  that has it. The flag is `pk_med_records::ProfileFlag`, or `SourceFlags`
-  in a CLI that also has `--files`, and the check `Configured::require`
-  or `require_source`, before any keychain or network work.
-  cli-common's `ProfileArg` says in its help that every command that touches
-  a credential takes `--profile`, which `--files`, `profiles` and `auth
-  reset` contradict, and its check offers `profiles adopt`, which these CLIs
-  do not have. A CLI adds a sentence of its own to either flag's help with
-  `FlagHelp`. A command whose only source is files takes none. Before v0.6.15 this profile allowed `<PREFIX>_PROFILE` as a
+  that has it. The flag is cli-common's `ProfileFlag`, checked by
+  `pk_med_records::require_profile`, or `pk_med_records::SourceFlags` in a
+  CLI that also has `--files`, before any keychain or network work. The
+  check gives a `StoredProfile`, whose storage name keys what the command
+  reads and writes; the profile's name is for messages.
+  A command whose only source is files takes none. Before v0.6.15 this profile allowed `<PREFIX>_PROFILE` as a
   fallback; a CLI that takes v0.6.15 stops reading it.
 - Downloaded files are the other source, for a CLI that can read records
   from files the owner downloaded (an insurer's statements, a portal's
@@ -172,7 +172,9 @@ its DESIGN.md §2.5).
   - both flags are a usage error (exit 2);
   - neither is exit 2, naming `--files` as well as the configured profiles.
 
-  `require_source` is that rule, and gives a `RecordsSource`.
+  `require_source` is that rule, and gives a `RecordsSource`. The other
+  checks are `SourceFlags::login` for a command about a sign-in, `files` for
+  one that reads only files, and `refuse` for one that takes neither.
 
   With `--files`, nothing reads the keychain or the vault, and no request is
   made. The stream header's `method` is `portal` (§1.4) and its
@@ -192,58 +194,44 @@ its DESIGN.md §2.5).
   in `cli-info/v1`'s `capabilities` once `patients list` and
   `records export` take `--files`. A records store passes
   `--files <DIR>`, and no `--profile`, only to a provider that lists it.
-- `profiles list [--json]` is cli-common's `profile-list/v1`:
-  `{"schema": "profile-list/v1", "profiles": [{"name": "adult1"}, …]}`,
-  sorted by name. `profiles add <NAME>` adds one (`profile-add/v1`:
-  `profile`, and `added`, `false` with exit 0 when it was there already).
-  `profiles remove <NAME>`
-  removes its sign-ins (`ProfileSessions::delete_all`, §3.2), its browser
-  profile (`pk_cli_browser::forget_named_profile`) and its config, and
-  asks first (piekstra-cli/1 §1.3: `--force`, exit 6 when it cannot ask).
-  It prints `profile-remove/v1`: `profile`, and the CLI's own fields for
-  what it removed. A name that is not configured is exit 4.
-- `profiles rename <FROM> <TO>` moves all that is kept under a name: its
-  browser profile, its vault entries, its rows in an index of the CLI's own,
-  and its config entry with its grants (`profile-change/v1`: `action`
-  `renamed`, `name`, `from`). No new sign-in is needed.
-  - It checks everything first, and a refusal (exit 2) changes nothing.
-    `<FROM>` must be configured and `<TO>` must not. Nothing may be kept
-    under `<TO>`: a vault holds the sign-ins of every config that was used
-    with it, so one can be there under a name this config does not list, and
-    the rename would give it to `<FROM>`. The refusal says how to clear it.
-  - It then records the rename in the config, moves the data, and commits
-    the new name and clears the record in one write. Stopped in between, it
-    is finished by the same command.
-  - **While a rename or removal is unfinished, a command that would change
-    either name's sign-in is exit 2 and names the command that finishes
-    it**: `auth login`, `auth logout`, a read that renews or writes back the
-    session, and `profiles add|rename|remove`. `auth reset` still runs, since
-    it leaves neither name a sign-in, and a rename whose vault key is lost
-    can finish only after it.
-- A command that changes a sign-in holds the CLI's refresh lock and checks
-  then that the profile is still the one it began with. `auth login` can wait
-  minutes for a person, so one whose profile was renamed or removed
-  meanwhile stores nothing, even if the name belongs to another account by
-  then.
-- All of this is `pk_med_records::logins` (feature `logins`): `Logins`,
-  with a `Claim` a command takes on its profile before it does anything
-  else, and `profiles::{ProfilesCmd, run}`, the subcommand, for which a CLI
-  implements `ProfilesHost`: its words, and what its logout removes. Its
-  config has a `ProfileState` beside its `Profiles`. A CLI with
-  `profiles migrate`, or another command there, flattens `ProfilesCmd`
-  into its own.
+- `profiles` is cli-common's subcommand without `adopt`
+  (`ProfilesWithoutAdopt`, `run_without_adopt`, its DESIGN.md §2.5, with the
+  documents and exit codes). A CLI implements `ProfileHost`, and flattens the
+  subcommand into its own enum when it has `migrate`.
+  - What a CLI keeps for a profile is keyed by the profile's storage name: its
+    vault entries (§3.2), its browser profile, and its rows in an index of
+    the CLI's own. A rename changes the config alone. A profile added again
+    under a name never sees what an earlier one of that name left.
+  - A profile an earlier release added is stored under its name, so its
+    sign-ins are found as they are.
+  - A command checks again, with the CLI's refresh lock held, that its
+    profile is still there before it stores a sign-in
+    (`pk_cli_auth::profile::store_signin`, or `browser_signin`) or a renewal
+    (`store_renewal`, or `ProfileSessions`, §3.2). `auth login` can wait
+    minutes for a person, and one whose profile was removed meanwhile stores
+    nothing.
+  - `profiles remove` deletes with the same lock held and drops the config
+    entry before it lets go (`remove_with_browser`, or
+    `RefreshLock::forget_then`).
+  - The config is written by `ConfigStore` only, each change through its
+    locked `update`. `ConfigStore` adds the key that stops a release from
+    before storage names, which could otherwise open another account's
+    sign-in after a rename. Going back to such a release is cli-common
+    DESIGN.md §2.5, "Going back to an older release".
+  - `profiles list` may add fields of the CLI's own to `profile-list/v1`
+    (athena's `unassigned`).
 - `pk_med_records::test_util::commands` (feature `test-util`) is the tests of
   these rules. A CLI gives it a table of every command with what it needs,
   and its binary. They fail for a command that is not in the table, one that
   runs without its source or takes the wrong one, a flag that reads a
-  variable, a command that reads the vault or sends a request before its
-  check, and a change to a sign-in during an unfinished rename.
-  `test_util::logins::TempLogins` is a config and a vault in a temp dir, for a
-  CLI's own tests of what it stores.
+  variable (`--config` may), a command that reads the vault or sends a
+  request before its check, and a config written by other means than
+  `ConfigStore`. They cannot see a key built from a profile's name, or a
+  sign-in stored without the lock.
 - A profile holds zero or more grants, each an organization and a patient
   label (`--label`, or `patients label`) with the patient's id. A CLI keeps one record per
   grant, in one place: the profile's settings (`Profiles::settings`), or an
-  owner-only index of its own beside the config, keyed by profile,
+  owner-only index of its own beside the config, keyed by storage name,
   organization and patient (athena's `sessions.json`). In the second case
   the profile's settings stay `{}`, so the two never drift. Either file names
   the household's patients, so it is written `0600` and replaced
@@ -252,8 +240,8 @@ its DESIGN.md §2.5).
   are in the CLI's vault, one entry per grant (§3.2); relabelling a grant
   moves no entry.
 - `profiles migrate <NAME>` moves the sign-ins a CLI kept before profiles
-  (one keychain item each) into the profile, adding it when it is new. It
-  asks for no new approval, and the move itself makes no request
+  (one keychain item each) into the profile, adding it to the config first
+  when it is new. It asks for no new approval, and the move itself makes no request
   (`migrate_sessions`, §3.2). When the move replaces a duplicate, a CLI may
   then revoke the tokens that the dropped copy alone holds. It never
   touches the kept copy, and a failed revoke is a warning, not an error.
@@ -1033,15 +1021,18 @@ one match serves both crates.
    is public (`ClientAuth::Public`) or
    confidential: `ClientAuth::SecretBasic` with the secret the CLI reads
    from its keychain (Kaiser's claims API), never from argv.
-5. **Store.** Call `RefreshLock::before_signin` before step 3 and store the
-   session inside `RefreshLock::store_signin`, so a sign-in never races a
-   renewal, in the profile's `ProfileSessions` (§3.2).
+5. **Store** the session in the profile's `ProfileSessions` (§3.2). With a
+   window, `pk_cli_auth::profile::browser_signin` runs the whole sign-in: the
+   window and steps 3 and 4 are its `capture`, and its `store` calls
+   `save`. Without one, call `RefreshLock::before_signin` before step 3 and
+   `save` inside `pk_cli_auth::profile::store_signin`. Either way a sign-in
+   never races a renewal or a removal.
 
-**The window** (feature `browser`). `SignInWindow::open(bin, &profile,
+**The window** (feature `browser`). `SignInWindow::open(bin, profile.storage(),
 &sign_in, before)` opens the address in Chrome in the profile's own kept
 browser profile (cli-common `Launch::profile_name`:
-`browser-profile-<profile>` under the CLI's data directory), so one login's
-cookies never sign in another, and a provider that remembers a device
+`browser-profile-<storage name>` under the CLI's data directory), so one
+login's cookies never sign in another, and a provider that remembers a device
 remembers it per login. `before` opens first, one tab each: a page a
 provider needs signed in before its authorize address answers. Kaiser
 Permanente's Epic organizations need none. Their 500 comes from the
@@ -1070,19 +1061,22 @@ two different pairs never name one session; a FHIR id has neither
 character. The patient is the FHIR id, never the household's label for
 them, so relabelling moves nothing.
 
-**In a profile.** `ProfileSessions::new(&vault, profile)` is the
+**In a profile.** `ProfileSessions::new(&vault, stored, configured)` is the
 `SessionStore` a CLI uses: each session is the entry
-`<profile>/<organization>/<patient>` in the CLI's vault (cli-common
+`<storage name>/<organization>/<patient>` in the CLI's vault (cli-common
 `pk_cli_auth::vault::Vault::for_binary(bin)`: XChaCha20-Poly1305 files in
 `~/.config/<bin>/vault/`, owner-only, under one keychain item). The whole
 CLI reads that one item, the vault's key, however many profiles and
 sign-ins it keeps, so a newly built or upgraded binary asks macOS once
 rather than once per sign-in. `accounts()` lists the profile's sessions;
-`delete_all()` is `profiles remove`'s. `guarded(&|| logins.check(&claim))`
-has a renewal and `migrate_sessions` ask, under the refresh lock and before a
-refresh token is spent, whether the profile's sign-in may change (§1.1). A CLI's other secrets (a
+`Vault::remove_profile` is `profiles remove`'s. `configured` reads the
+config's profiles as they are. `save` calls it and stores nothing for a
+profile that was removed since the command read `stored`. A `Renewer` and
+`migrate_sessions` ask the same (`SessionStore::may_save`) under the refresh
+lock, before a refresh token is spent or an item moved. A store of the CLI's
+own that wraps this one passes `may_save` on. A CLI's other secrets (a
 confidential client's secret) go in the same vault under a name with a
-leading `_` (`_client-secret`), which no profile name has, so the CLI still
+leading `_` (`_client-secret`), which no storage name has, so the CLI still
 reads one item and a profile's listing never includes them. The account,
 not the entry name, is the `session` a `PatientContext` names (§1.3); the
 profile is the command's.
@@ -1581,7 +1575,7 @@ them at run time.
 Pin a tag, never a branch or a path:
 
 ```toml
-pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["logins"] for a CLI that signs in, ["browser"] for one that does in Chrome, ["test-util"] in dev-dependencies (§1.1)
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
 pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }
 pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
 pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.16" }   # features = ["test-util"] for §4.6
@@ -1633,4 +1627,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.13 | v0.39.1 |
 | v0.6.14 | v0.40.0 |
 | v0.6.15 | v0.51.0 |
-| v0.6.16 | v0.51.0 |
+| v0.6.16 | v0.54.0 |

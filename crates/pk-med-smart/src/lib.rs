@@ -51,7 +51,7 @@ pub use assertion::{
 pub use discovery::{discover, SmartConfiguration};
 pub use launch::{begin, LaunchRequest, SmartApp, SmartSignIn};
 pub use pk_cli_auth::vault::Migration;
-pub use profiles::{migrate_sessions, Guard, ProfileSessions};
+pub use profiles::{migrate_sessions, ProfileSessions};
 pub use quirks::{NoQuirks, VendorQuirks};
 pub use register::{jwt_bearer_tokens, register_dynamic_client};
 pub use registration::{

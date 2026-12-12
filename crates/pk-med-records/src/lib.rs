@@ -11,8 +11,6 @@
 //!   [`RecordsWriter`] and [`RecordsReader`].
 //! - [`profile`]: the flags that name a command's source, and the check of
 //!   them ([`require_source`], [`require_profile`], §1.1).
-//! - `logins` (feature `logins`): what a CLI keeps per profile, the rename of
-//!   it, and the `profiles` subcommand (§1.1).
 //! - [`export`]: `records export -o <DIR>`'s file.
 //! - [`timestamp`]: RFC 3339 times compared as instants, for
 //!   [`Provenance::current_at`].
@@ -25,8 +23,6 @@
 pub mod bill;
 pub mod dto;
 pub mod export;
-#[cfg(feature = "logins")]
-pub mod logins;
 pub mod profile;
 pub mod stream;
 #[cfg(feature = "test-util")]
@@ -42,8 +38,8 @@ pub use dto::{
 pub use export::{create_export_file, ExportFile, EXPORT_FILE, INCOMPLETE_FILE};
 pub use pk_med_fhir::RawResource;
 pub use profile::{
-    require_profile, require_source, Configured, EarlierSignIns, FlagHelp, ProfileFlag,
-    ProfileState, RecordsSource, SourceFlags,
+    refuse_profile, require_profile, require_source, EarlierSignIns, RecordsSource, SourceFlags,
+    SourceHelp,
 };
 pub use stream::{
     Finished, Header, Item, RecordsReader, RecordsWriter, Skip, Source, StreamError, Trailer,

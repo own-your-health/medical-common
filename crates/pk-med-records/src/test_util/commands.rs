@@ -36,10 +36,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use pk_cli_config::profile::{NEWER_KEY, STORAGE_KEY};
 use serde_json::{json, Value};
 use Needs::{Files, Login, Nothing, Records};
-
-use crate::profile::state::STATE;
 
 /// What a command must be given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +80,7 @@ macro_rules! command_tests {
             a_source_the_command_does_not_take_is_exit_2
             the_other_commands_run_without_a_profile
             with_no_profile_the_error_says_how_to_add_one
-            an_unfinished_rename_is_finished_first
+            an_older_release_refuses_a_config_with_a_new_profile
             the_traps_work
         );
     };
@@ -174,14 +173,14 @@ impl Commands {
         }
     }
 
-    /// No flag takes its value from the environment, and the two that name
-    /// a source have no default.
+    /// No flag but `--config` takes its value from the environment, and the
+    /// two that name a source have no default.
     pub fn no_flag_is_filled_from_the_environment(&self) {
         fn check(cmd: &clap::Command) {
             for arg in cmd.get_arguments() {
                 let name = arg.get_id();
                 assert!(
-                    arg.get_env().is_none(),
+                    arg.get_env().is_none() || arg.get_long() == Some("config"),
                     "{}: {name} reads a variable",
                     cmd.get_name()
                 );
@@ -291,40 +290,42 @@ impl Commands {
         }
     }
 
-    /// With the rename of `adult1` to `adult9` unfinished, a command that
-    /// would change the sign-in of either is exit 2 naming the rename, and
-    /// so is every command given the new name.
-    pub fn an_unfinished_rename_is_finished_first(&self) {
-        let has = |path: &str| self.rows.iter().any(|row| row.0 == path);
-        if !has("profiles rename") {
-            return;
+    /// A new profile records the storage name that what it keeps is under,
+    /// which a release from before storage names would not read. The config
+    /// file then holds the key that stops one (`NEWER_KEY`), after `profiles
+    /// add` and `rename` and after each `config` command of the table. Only
+    /// `ConfigStore` writes that key: this fails for a CLI that writes the
+    /// file itself.
+    pub fn an_older_release_refuses_a_config_with_a_new_profile(&self) {
+        let sandbox = Sandbox::new(self, &[]);
+        let change = |run: &[&str]| {
+            let out = sandbox.run(run, &[]);
+            assert!(out.status.success(), "{run:?}: {}", stderr(&out));
+        };
+        let stored = |name: &str, run: &[&str]| {
+            let profiles = sandbox.config()["profiles"].take();
+            assert!(
+                profiles.get(NEWER_KEY).is_some(),
+                "after {run:?} an older release would read the config: write it with \
+                 `ConfigStore::update`"
+            );
+            profiles[name][STORAGE_KEY].clone()
+        };
+        let add = ["profiles", "add", "adult1"];
+        change(&add);
+        let storage = stored("adult1", &add);
+        assert!(storage.is_string(), "{storage}");
+        let mut name = "adult1";
+        if self.rows.iter().any(|row| row.0 == "profiles rename") {
+            let rename = ["profiles", "rename", "adult1", "adult8"];
+            change(&rename);
+            name = "adult8";
+            assert_eq!(stored(name, &rename), storage, "after {rename:?}");
         }
-        let sandbox = Sandbox::with(
-            self,
-            &["adult1", "adult2"],
-            json!({ "renaming": { "adult1": "adult9" } }),
-        );
-        let mut runs: Vec<Vec<&str>> = self
-            .rows(&[Login, Records])
-            .map(|(path, args, _)| line(path, args, &["--profile", "adult9"]))
-            .collect();
-        for (path, args, _) in self.rows(&[Login]) {
-            if ["auth login", "auth logout"].contains(path) {
-                runs.push(line(path, args, &["--profile", "adult1"]));
-            }
-        }
-        for name in ["adult1", "adult9"] {
-            runs.push(vec!["profiles", "add", name]);
-            runs.push(vec!["profiles", "remove", name, "--force"]);
-            runs.push(vec!["profiles", "rename", name, "adult8"]);
-        }
-        let finish = format!("`{} profiles rename adult1 adult9`", self.bin());
-        for run in runs {
-            let out = sandbox.run(&run, &[]);
-            let text = stderr(&out);
-            assert_eq!(out.status.code(), Some(2), "{run:?}: {text}");
-            assert!(text.contains(&finish), "{run:?}: {text}");
-            assert!(!sandbox.requested(), "{run:?}");
+        for (path, args, _) in self.rows.iter().filter(|r| r.0.starts_with("config ")) {
+            let run = line(path, args, &[]);
+            sandbox.run(&run, &[]);
+            assert_eq!(stored(name, &run), storage, "after {run:?}");
         }
     }
 
@@ -390,10 +391,6 @@ struct Sandbox<'a> {
 
 impl<'a> Sandbox<'a> {
     fn new(cli: &'a Commands, profiles: &[&str]) -> Self {
-        Self::with(cli, profiles, Value::Null)
-    }
-
-    fn with(cli: &'a Commands, profiles: &[&str], state: Value) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "{}-commands-{}-{}",
@@ -412,14 +409,18 @@ impl<'a> Sandbox<'a> {
         for key in &cli.old_files_keys {
             json[key] = dir.join("records").to_str().unwrap().into();
         }
-        if !state.is_null() {
-            json[STATE] = state;
-        }
         std::fs::write(config.join("config.json"), json.to_string()).unwrap();
         std::fs::write(config.join("vault"), "not a folder").unwrap();
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
         proxy.set_nonblocking(true).unwrap();
         Sandbox { cli, dir, proxy }
+    }
+
+    /// The CLI's config file as it is now.
+    fn config(&self) -> Value {
+        let file = self.dir.join(".config").join(self.cli.bin());
+        let text = std::fs::read_to_string(file.join("config.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
     }
 
     fn records(&self) -> String {

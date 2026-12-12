@@ -2,7 +2,7 @@
 //!
 //! One Chrome profile per login: [`SignInWindow`] runs Chrome in the
 //! profile's kept browser profile (`pk_cli_browser::Launch::profile_name`,
-//! `browser-profile-<profile>` under the CLI's data directory), so one
+//! `browser-profile-<storage name>` under the CLI's data directory), so one
 //! login's cookies never sign in another, and a provider that remembers the
 //! device remembers it per login. Pages passed as `before` open as tabs
 //! ahead of the sign-in's own address, for a provider whose authorize page
@@ -11,12 +11,13 @@
 //! so the cookies it just received are written, and the next sign-in in
 //! that profile finds them.
 //!
-//! Remove the browser profile with `pk_cli_browser::forget_named_profile(bin,
-//! profile)` when the profile is removed.
+//! `pk_cli_auth::profile::browser_signin` runs the whole sign-in (the window
+//! and the wait in its `capture`) and forgets the browser profile when the
+//! profile was removed meanwhile; `remove_with_browser` removes it in
+//! `profiles remove`.
 
 use pk_cli_browser::{Browser, Launch};
-use pk_cli_config::profile::ProfileName;
-use pk_cli_core::CliError;
+use pk_cli_core::{CliError, StorageName};
 
 use crate::launch::SmartSignIn;
 
@@ -28,13 +29,13 @@ pub struct SignInWindow {
 }
 
 impl SignInWindow {
-    /// Open `sign_in`'s address in `profile`'s browser profile, after a tab
-    /// for each of `before`. Each address must be `https`, or `http` on
+    /// Open `sign_in`'s address in the browser profile of `profile`
+    /// (`StoredProfile::storage`), after a tab for each of `before`. Each address must be `https`, or `http` on
     /// `127.0.0.1` or `localhost`; anything else is refused before Chrome
     /// starts.
     pub fn open(
         bin: &str,
-        profile: &ProfileName,
+        profile: &StorageName,
         sign_in: &SmartSignIn,
         before: &[&str],
     ) -> Result<Self, CliError> {
@@ -45,7 +46,7 @@ impl SignInWindow {
     /// page that sends the browser on to the authorize address).
     pub fn open_at(
         bin: &str,
-        profile: &ProfileName,
+        profile: &StorageName,
         start: &str,
         before: &[&str],
     ) -> Result<Self, CliError> {
@@ -56,12 +57,12 @@ impl SignInWindow {
     /// Chrome and profile root.
     pub(crate) fn launch(
         bin: &str,
-        profile: &ProfileName,
+        profile: &StorageName,
         start: &str,
         before: &[&str],
         adjust: impl FnOnce(Launch) -> Launch,
     ) -> Result<Self, CliError> {
-        let mut launch = Launch::new(bin).profile_name(profile.as_str());
+        let mut launch = Launch::new(bin).profile_name(profile);
         for url in tabs(start, before) {
             launch = launch.url(url);
         }
@@ -100,7 +101,7 @@ mod tests {
 
     #[test]
     fn a_bad_page_is_refused_before_chrome_starts() {
-        let profile = ProfileName::parse("adult1").unwrap();
+        let profile = StorageName::parse("adult1").unwrap();
         let root = std::env::temp_dir().join(format!("pk-med-window-{}", std::process::id()));
         for bad in ["http://portal.example.test/", "--remote-allow-origins=*"] {
             let err = SignInWindow::launch(

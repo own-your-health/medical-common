@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pk_cli_auth::refresh_lock::RefreshLock;
 use pk_cli_auth::vault::{KeyStore, MemoryKeys, Vault};
-use pk_cli_config::profile::ProfileName;
+use pk_cli_config::profile::{ProfileName, Profiles};
 use pk_cli_core::CliError;
 use pk_cli_secrets::Secret;
 use pk_med_smart::{
@@ -52,6 +52,14 @@ fn profile(name: &str) -> ProfileName {
     ProfileName::parse(name).unwrap()
 }
 
+/// `name`'s sessions, configured by a release from before storage names: the
+/// entry records none, and the entries stay under the name.
+fn sessions<'v>(vault: &'v Vault, name: &str) -> ProfileSessions<'v> {
+    let configured: Profiles = serde_json::from_value(serde_json::json!({ name: {} })).unwrap();
+    let stored = configured.stored(&profile(name)).unwrap();
+    ProfileSessions::new(vault, stored, move || Ok(configured.clone()))
+}
+
 fn stored(organization: &str, patient: &str, token: &str) -> String {
     format!(
         r#"{{"format":1,"organization":"{organization}","patient":"{patient}","fhir_base":"https://fhir.example.test","token_endpoint":"https://fhir.example.test/token","client_id":"c","scope":"openid","tokens":{{"access_token":"{token}","token_type":"Bearer","obtained_at":0}}}}"#
@@ -67,8 +75,8 @@ fn each_profile_keeps_its_own_sessions() {
     let dir = Dir::new();
     let keys = Arc::new(MemoryKeys::new());
     let vault = dir.vault(&keys);
-    let one = ProfileSessions::new(&vault, profile("adult1"));
-    let two = ProfileSessions::new(&vault, profile("adult2"));
+    let one = sessions(&vault, "adult1");
+    let two = sessions(&vault, "adult2");
     one.save(&session("org-1", PATIENT, "token-one")).unwrap();
     two.save(&session("org-1", PATIENT, "token-two")).unwrap();
     two.save(&session("org-2", "222222222", "token-three"))
@@ -102,13 +110,63 @@ fn each_profile_keeps_its_own_sessions() {
         2,
         "a CLI's own secret is no session"
     );
-    assert_eq!(two.delete_all().unwrap(), 2);
+    let removed = vault.remove_profile(two.profile().storage()).unwrap();
+    assert_eq!(removed.removed, 2);
     assert!(vault.get("_client-secret").unwrap().is_some());
     assert!(two.load(&acct).unwrap().is_none());
     assert!(
         one.load(&acct).unwrap().is_some(),
         "another profile is untouched"
     );
+}
+
+/// A rename moves nothing, and neither a removed profile nor one added
+/// again under its name gets what a command still running for it stores.
+#[test]
+fn a_session_stays_with_its_profile() {
+    let dir = Dir::new();
+    let vault = dir.vault(&Arc::new(MemoryKeys::new()));
+    let config = Mutex::new(Profiles::new());
+    let change = |f: &dyn Fn(&mut Profiles)| f(&mut config.lock().unwrap());
+    let open = |name: &str| {
+        let stored = config.lock().unwrap().stored(&profile(name)).unwrap();
+        ProfileSessions::new(&vault, stored, || Ok(config.lock().unwrap().clone()))
+    };
+    let acct = account("org-1", PATIENT);
+
+    change(&|p| assert!(p.add(profile("adult1"))));
+    let first = open("adult1");
+    first.save(&session("org-1", PATIENT, "first")).unwrap();
+    let storage = first.profile().storage().as_str();
+    assert_eq!(
+        vault.names().unwrap(),
+        [format!("{storage}/org-1/{PATIENT}")]
+    );
+    assert_ne!(storage, "adult1");
+
+    change(&|p| p.rename(&profile("adult1"), &profile("adult3")).unwrap());
+    let renamed = open("adult3");
+    assert_eq!(renamed.accounts().unwrap(), std::slice::from_ref(&acct));
+    first.save(&session("org-1", PATIENT, "renewed")).unwrap();
+    let held = renamed.load(&acct).unwrap().unwrap();
+    assert_eq!(held.tokens.access_token, "renewed");
+
+    vault.remove_profile(first.profile().storage()).unwrap();
+    change(&|p| assert!(p.remove(&profile("adult3")) && p.add(profile("adult1"))));
+    let old = MemoryKeys::new();
+    old.set(&acct, &Secret::new(stored("org-1", PATIENT, "old")))
+        .unwrap();
+    for refused in [
+        first.save(&session("org-1", PATIENT, "late")),
+        first.may_save(),
+        migrate_sessions(&old, &first, std::slice::from_ref(&acct), &dir.lock()).map(drop),
+    ] {
+        let e = refused.unwrap_err();
+        assert!(e.to_string().contains("was removed while"), "{e}");
+    }
+    assert!(old.get(&acct).unwrap().is_some(), "nothing was moved");
+    assert!(open("adult1").accounts().unwrap().is_empty());
+    assert!(vault.names().unwrap().is_empty());
 }
 
 #[test]
@@ -118,7 +176,7 @@ fn many_sessions_cost_one_keychain_read() {
     {
         let vault = dir.vault(&keys);
         for (name, patient) in [("adult1", "1"), ("adult1", "2"), ("adult2", "3")] {
-            ProfileSessions::new(&vault, profile(name))
+            sessions(&vault, name)
                 .save(&session("org-1", patient, "t"))
                 .unwrap();
         }
@@ -126,7 +184,7 @@ fn many_sessions_cost_one_keychain_read() {
     let reads = keys.reads();
     let vault = dir.vault(&keys);
     for (name, patient) in [("adult1", "1"), ("adult1", "2"), ("adult2", "3")] {
-        let sessions = ProfileSessions::new(&vault, profile(name));
+        let sessions = sessions(&vault, name);
         assert!(sessions.load(&account("org-1", patient)).unwrap().is_some());
     }
     assert_eq!(keys.reads(), reads + 1, "one read for the process");
@@ -138,7 +196,7 @@ fn an_account_of_another_shape_is_refused() {
     let dir = Dir::new();
     let keys = Arc::new(MemoryKeys::new());
     let vault = dir.vault(&keys);
-    let sessions = ProfileSessions::new(&vault, profile("adult1"));
+    let sessions = sessions(&vault, "adult1");
     let err = sessions.load("org-1/111").unwrap_err();
     assert!(err.to_string().contains("pk_med_smart::account"), "{err}");
 }
@@ -148,7 +206,7 @@ fn old_items_move_into_a_profile_once() {
     let dir = Dir::new();
     let keys = Arc::new(MemoryKeys::new());
     let vault = dir.vault(&keys);
-    let sessions = ProfileSessions::new(&vault, profile("adult1"));
+    let sessions = sessions(&vault, "adult1");
     let old = MemoryKeys::new();
     let moving = account("org-1", PATIENT);
     let kept = account("org-2", "222222222");
@@ -208,7 +266,7 @@ fn a_sign_in_after_a_downgrade_wins_over_the_older_copy() {
     let dir = Dir::new();
     let keys = Arc::new(MemoryKeys::new());
     let vault = dir.vault(&keys);
-    let sessions = ProfileSessions::new(&vault, profile("adult1"));
+    let sessions = sessions(&vault, "adult1");
     let old = MemoryKeys::new();
     let newer = account("org-1", PATIENT);
     let older = account("org-2", "222222222");
@@ -281,7 +339,7 @@ fn when_both_copies_exist_the_readable_and_newer_one_wins() {
         let dir = Dir::new();
         let keys = Arc::new(MemoryKeys::new());
         let vault = dir.vault(&keys);
-        let sessions = ProfileSessions::new(&vault, profile("adult1"));
+        let sessions = sessions(&vault, "adult1");
         let acct = account("org-1", PATIENT);
         vault
             .put(&sessions.entry_name(&acct).unwrap(), &Secret::new(held))
@@ -322,7 +380,7 @@ fn a_failed_move_names_no_patient() {
     let dir = Dir::new();
     let keys = Arc::new(MemoryKeys::new());
     let vault = dir.vault(&keys);
-    let sessions = ProfileSessions::new(&vault, profile("adult1"));
+    let sessions = sessions(&vault, "adult1");
     let err = migrate_sessions(
         &Quoting,
         &sessions,

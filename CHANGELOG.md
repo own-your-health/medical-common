@@ -2,46 +2,40 @@
 
 ## v0.6.16 — 2026-12-12
 
-Pins cli-common v0.51.0, as v0.6.15 does. Every medical CLI wrote these for
-itself; `pk-med-records` now has them (DESIGN §1.1).
+Pins cli-common v0.54.0 (v0.6.15 pinned v0.51.0). Its `profiles` subcommand,
+with `rename` and `leftovers`, now does what the medical CLIs each wrote:
+what is kept for a profile is keyed by a storage name that a rename leaves
+alone (its CHANGELOG v0.52.0 to v0.54.0, and DESIGN §1.1 here).
 
-- **Flags and the source check.** `SourceFlags` (`--profile` and `--files`) and
-  `ProfileFlag` (`--profile` alone) are flattened in place of cli-common's
-  `ProfileArg`. Their help says which commands take which flag and how a
-  profile is first signed in, and `FlagHelp` adds a CLI's own sentence and an
-  older name of `--files`. `Configured::load` reads the profiles from the
-  config, and `require_source(&flags, &configured)` gives
-  `RecordsSource::Login` or `RecordsSource::Files`. `require_profile` stays.
-- **`logins` (feature `logins`, and `browser` for Chrome profiles).**
-  `Logins::rename` moves a profile's browser profile, vault entries, index rows
-  and config entry. It checks for conflicts first, and the same command
-  finishes one that stopped. While one is unfinished, a command that would change
-  either name's sign-in is exit 2 and names the rename. `before_sign_in`, `claim`,
-  `store`, `write_back`, `forget` and `check` are how the other commands keep
-  that rule, and how a sign-in stores nothing once its profile was renamed or
-  removed.
-- **`logins::profiles`**: the `profiles` subcommand (`list`, `add`, `rename`,
-  `remove`), without `adopt`. A CLI implements `ProfilesHost`.
-- **`test_util::commands` (feature `test-util`)** and the macro
-  `command_tests!`: the tests that hold a CLI's commands to §1.1, from its
-  command table and its binary. `test_util::logins::TempLogins`: a config and a
-  vault in a temp dir.
-- `pk-med-smart`: `ProfileSessions::guarded`, which a renewal and
-  `migrate_sessions` ask under the refresh lock before they change a session.
-  `SessionStore` has a provided method, `may_change`.
+Added to `pk-med-records`:
 
-What a CLI changes to use `logins`:
+- `SourceFlags`, the `--profile` and `--files` flags of a CLI that has both,
+  with `SourceHelp` for its sign-in command, a sentence about the files and an
+  older name of `--files`. `require_source(&flags, &profiles, BIN, earlier)`
+  gives `RecordsSource::Login` or `RecordsSource::Files`.
+- `test_util::commands` (feature `test-util`) and the macro `command_tests!`:
+  the tests that hold a CLI's commands to §1.1, from its command table and its
+  binary.
 
-- Its config type gets `#[serde(default, skip_serializing_if =
-  "ProfileState::is_empty")] profile_state: ProfileState`. `Logins::new` fails
-  without it, since the CLI's own config writes would drop the record of a
-  rename.
-- `profiles remove` of an unknown name is exit 4 in `kp`, `icanotes` and
-  `modmed`, where it was 2. The other CLIs give 4 today.
-- The text of `profiles add` and `remove`, and of an empty `list`, goes to
-  stderr, where `--quiet` drops it. `athena`, `cerner`, `googlehealth`,
-  `icanotes`, `kp`, `modmed` and `mychart` print some or all of it on stdout.
-  The JSON does not change.
+Breaking:
+
+- `require_profile` gives a `StoredProfile`, whose `storage()` is the key of
+  all that is kept for it.
+- `ProfileSessions::new` takes that `StoredProfile` and a closure that reads the
+  config's profiles now. Its entries are `<storage name>/<organization>/
+  <patient>`, which for a profile an earlier release added is what they were.
+  `save` stores nothing for a profile removed meanwhile.
+- `ProfileSessions::delete_all` is gone: `Vault::remove_profile` does it.
+- `SessionStore` has a new required method, `may_save`: whether the profile is
+  still there. A `Renewer` asks it before it spends a refresh token, and
+  `migrate_sessions` before it moves an item.
+- `SignInWindow::open` and `open_at` take the profile's `StorageName`.
+
+What changes for a user of a CLI that takes this up: `profiles add` and
+`remove` print `profile-change/v1` in place of `profile-add/v1` and
+`profile-remove/v1`; `add` of a configured name is exit 2, where it was 0;
+`remove` of an unknown name is exit 2, where most CLIs gave 4; and their
+text goes to stderr.
 
 ## v0.6.15 — 2026-12-12
 

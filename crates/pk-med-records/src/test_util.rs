@@ -1,12 +1,9 @@
 //! For consumers' tests (feature `test-util`): a synthetic stream (the
 //! synthetic patient of `pk_med_fhir::test_util`, every resource type once or
-//! more, Binary after the DocumentReference that names it), the tests over a
-//! CLI's command table ([`commands`]) and a profile's sign-in in a directory
-//! of the test's own (`logins`, with the feature `logins`).
+//! more, Binary after the DocumentReference that names it), and the tests
+//! over a CLI's command table ([`commands`]).
 
 pub mod commands;
-#[cfg(feature = "logins")]
-pub mod logins;
 
 use std::io::Write;
 
