@@ -2,18 +2,23 @@
 
 ## v0.6.15 — 2026-12-12
 
-Pins cli-common v0.51.0 (v0.6.14 pinned v0.40.0). No Rust API change here.
+Pins cli-common v0.51.0 (v0.6.14 pinned v0.40.0).
 
 - **The `health-records/v1` profile no longer allows an environment fallback
   for `--profile` or `--files`** (DESIGN §1.1). Every command that uses a login
   names its profile, and every command that reads downloaded files names the
   folder. A CLI that takes v0.6.15 stops reading `<PREFIX>_PROFILE` and
   `<PREFIX>_FILES`.
+- `pk-med-records`: `require_profile(given, &profiles, bin, EarlierSignIns)`,
+  the check every such command makes first. It is cli-common's
+  `profile::require`, with a remedy that names `profiles add`, and `profiles
+  migrate` for a CLI that has it, never `profiles adopt`.
 - `pk_cli_config::profile::ProfileArg` (cli-common v0.48.0) is the flag, with
-  no environment variable and no default, and `ProfileArg::require` the check.
-  `profile::resolve` is deprecated.
-- `pk_cli_config::profile::ProfileHost::update` and `ConfigStore::update`
-  (v0.50.0): a config or profile change is a locked update.
+  no environment variable and no default. `profile::resolve` is deprecated.
+- **A CLI that implements `ProfileHost` must add `update`** (cli-common
+  v0.50.0), or it does not compile. Over a `ConfigStore` it is
+  `pk_cli_config::profile::command::update_in`, which locks the file, changes
+  it and saves it. Other config writes use `ConfigStore::update`.
 - serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659); serde, serde_derive and
   pin-project-lite move off yanked releases.
 

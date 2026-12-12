@@ -20,7 +20,7 @@ pk-cli-auth = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" 
 pk-cli-http = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" }
 pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" }
 pk-cli-browser = { git = "https://github.com/piekstra/cli-common", tag = "v0.51.0" }
-pk-med-fhir = { path = "crates/pk-med-fhir", version = "0.6.14" }
+pk-med-fhir = { path = "crates/pk-med-fhir", version = "0.6.15" }
 serde = { version = "1", features = ["derive"] }
 # raw_value: a resource is kept as the server's own text (pk_med_fhir::raw).
 serde_json = { version = "1", features = ["raw_value", "preserve_order"] }

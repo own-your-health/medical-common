@@ -15,6 +15,7 @@ test-util = ["pk-med-fhir/test-util"]
 
 [dependencies]
 pk-cli-core = { workspace = true }
+pk-cli-config = { workspace = true }
 pk-med-fhir = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1648,6 +1648,7 @@ dependencies = [
 name = "pk-med-records"
 version = "0.6.15"
 dependencies = [
+ "pk-cli-config",
  "pk-cli-core",
  "pk-cli-http",
  "pk-cli-secrets",

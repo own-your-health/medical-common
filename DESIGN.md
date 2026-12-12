@@ -145,9 +145,12 @@ its DESIGN.md §2.5).
   `profiles` and `info` take none. There is no default profile, no
   environment variable or setting names one, and a lone profile is never
   picked: a missing or unknown one is a usage error
-  (exit 2) listing the configured ones (`ProfileArg::require`), or, with none, naming
-  `<bin> profiles add <NAME>`. The check comes before any keychain or
-  network work. A command whose only source is files takes
+  (exit 2) listing the configured ones, or, with none, naming
+  `<bin> profiles add <NAME>`, and `<bin> profiles migrate <NAME>` in a CLI
+  that has it. The flag is cli-common's `ProfileArg` and the check
+  `pk_med_records::require_profile`, before any keychain or network work.
+  `ProfileArg::require` alone would offer `profiles adopt`, which these CLIs
+  do not have. A command whose only source is files takes
   none. Before v0.6.15 this profile allowed `<PREFIX>_PROFILE` as a
   fallback; a CLI that takes v0.6.15 stops reading it.
 - Downloaded files are the other source, for a CLI that can read records
