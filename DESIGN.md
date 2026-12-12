@@ -243,10 +243,11 @@ its DESIGN.md §2.5).
     - `profiles migrate <NAME>` is the CLI's own command, and `Profiles::add`
       does not check. So it calls `profile::command::check_new_name` before any
       other work, and again in the `update` that adds the profile.
-    - `auth logout --forget` never calls `Vault::remove_profile`, which would
-      delete the reserved entries too. It calls `Vault::remove_profile_except`,
-      with the same test as `remove_beside_reserved`, or `remove_entries` when
-      its entries have fixed names (`session`).
+    - `auth logout`, with or without a `--forget`, never calls
+      `Vault::remove_profile` or `Vault::remove_owned`, which would delete the
+      reserved entries too. It calls `Vault::remove_profile_except`, with the
+      same test as `remove_beside_reserved`, or `remove_entries` when its
+      entries have fixed names (`session`).
   - A CLI may add fields of its own to `profile-list/v1` (athena's
     `unassigned`). `run_without_adopt` prints the plain list, and
     `ProfileHost` has no way to add to it. So the CLI handles

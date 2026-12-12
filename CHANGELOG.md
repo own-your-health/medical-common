@@ -49,7 +49,8 @@ What changes for a user of a CLI that takes this up:
   name is exit 2, where most CLIs gave 4.
 - `--files` is exit 2 on a command that reads no records.
 - `drive`, and a name the CLI reserves, is exit 2 for a new profile. One that
-  has such a name keeps working.
+  has such a name keeps working, but where the CLI reserves the name,
+  `profiles remove` of it can be exit 1 with nothing deleted (DESIGN §1.1).
 
 ## v0.6.15 — 2026-12-12
 
