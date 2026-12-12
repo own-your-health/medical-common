@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.6.15 — 2026-12-12
+
+Pins cli-common v0.51.0 (v0.6.14 pinned v0.40.0). No Rust API change here.
+
+- **The `health-records/v1` profile no longer allows an environment fallback
+  for `--profile` or `--files`** (DESIGN §1.1). Every command that uses a login
+  names its profile, and every command that reads downloaded files names the
+  folder. A CLI that takes v0.6.15 stops reading `<PREFIX>_PROFILE` and
+  `<PREFIX>_FILES`.
+- `pk_cli_config::profile::ProfileArg` (cli-common v0.48.0) is the flag, with
+  no environment variable and no default, and `ProfileArg::require` the check.
+  `profile::resolve` is deprecated.
+- `pk_cli_config::profile::ProfileHost::update` and `ConfigStore::update`
+  (v0.50.0): a config or profile change is a locked update.
+- serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659); serde, serde_derive and
+  pin-project-lite move off yanked releases.
+
+A CLI that takes v0.6.15 moves every `pk-cli-*` to v0.51.0 with it.
+
 ## v0.6.14 — 2026-11-29
 
 Pins cli-common v0.40.0 (v0.6.13 pinned v0.39.1). No API change here.

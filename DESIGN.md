@@ -31,7 +31,7 @@ adds `registration`, what to enter in a vendor's developer form, the
 missing-client error and the client status, one per registration from
 v0.6.9, which moves to cli-common v0.33.4 (§3.8); v0.6.10 moves to
 cli-common v0.33.5 (§5); v0.6.11 maps a provider's bills and names their
-code systems (`bill`, §1.10); v0.6.12 moves to cli-common v0.37.5, v0.6.13 to v0.39.1 and v0.6.14 to v0.40.0 (§5).
+code systems (`bill`, §1.10); v0.6.12 moves to cli-common v0.37.5, v0.6.13 to v0.39.1 and v0.6.14 to v0.40.0 (§5); v0.6.15 moves to cli-common v0.51.0 (§5) and drops the environment's `--profile` and `--files` fallbacks (§1.1).
 §3.6 says why no portal sign-in is scripted.
 
 This document is the specification of the profile, in the style of
@@ -140,26 +140,27 @@ live in the CLI's local config only (cli-common `pk_cli_config::profile`,
 its DESIGN.md §2.5).
 
 - Every command that uses a login, a stored sign-in or records pulled
-  through one requires `--profile <NAME>`, with `<PREFIX>_PROFILE` as the
-  environment's fallback: `auth login|status|logout`, `patients list`,
+  through one requires `--profile <NAME>`: `auth login|status|logout`, `patients list`,
   `records export`, `documents list|download`, `api`. `orgs list|search`,
-  `profiles` and `info` take none. There is no default profile, and a lone
-  profile is never picked: a missing or unknown one is a usage error
-  (exit 2) listing the configured ones (`resolve`), or, with none, naming
-  `<bin> profiles add <NAME>`. A command whose only source is files takes
-  none.
+  `profiles` and `info` take none. There is no default profile, no
+  environment variable or setting names one, and a lone profile is never
+  picked: a missing or unknown one is a usage error
+  (exit 2) listing the configured ones (`ProfileArg::require`), or, with none, naming
+  `<bin> profiles add <NAME>`. The check comes before any keychain or
+  network work. A command whose only source is files takes
+  none. Before v0.6.15 this profile allowed `<PREFIX>_PROFILE` as a
+  fallback; a CLI that takes v0.6.15 stops reading it.
 - Downloaded files are the other source, for a CLI that can read records
   from files the owner downloaded (an insurer's statements, a portal's
-  record download): `--files <DIR>`, with `<PREFIX>_FILES` as its
-  environment fallback. A CLI may keep an older name as an alias. On a
+  record download): `--files <DIR>`. No environment variable stands in for
+  it, because the folder says whose records are read (before v0.6.15,
+  `<PREFIX>_FILES` did). A CLI may keep an older flag name as an alias. On a
   command that reads records, the CLI accepts `--files` in place of
   `--profile`: `patients list` and `records export` must, and
   `documents list|download` may when the files hold documents (§1.7).
   `api` is a passthrough to the login's server and takes only `--profile`.
   A command that reads records takes exactly one source:
   - both flags are a usage error (exit 2);
-  - a flag wins over the other source's variable;
-  - both variables and no flag are exit 2;
   - neither is exit 2, naming `--files` as well as the configured profiles.
 
   With `--files`, nothing reads the keychain or the vault, and no request is
@@ -1525,10 +1526,10 @@ them at run time.
 Pin a tag, never a branch or a path:
 
 ```toml
-pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.14" }
-pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.14" }
-pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.14" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
-pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.14" }   # features = ["test-util"] for §4.6
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.15" }
+pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.15" }
+pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.15" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
+pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.15" }   # features = ["test-util"] for §4.6
 ```
 
 Each medical-common tag pins one cli-common tag for every `pk-cli-*` crate,
@@ -1576,3 +1577,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.12 | v0.37.5 |
 | v0.6.13 | v0.39.1 |
 | v0.6.14 | v0.40.0 |
+| v0.6.15 | v0.51.0 |
