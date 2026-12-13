@@ -1722,3 +1722,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.15 | v0.51.0 |
 | v0.6.16 | v0.55.0 |
 | v0.6.17 | v0.56.0 |
+| v0.6.18 | v0.56.0 |
