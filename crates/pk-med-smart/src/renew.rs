@@ -42,6 +42,12 @@ pub struct Renewer<'a, T> {
     pub skew_secs: u64,
 }
 
+fn not_signed_in() -> CliError {
+    CliError::Auth("not signed in to this organization for this patient".into())
+        .because(Reason::NoCredential)
+        .with_remedy(remedy::SIGN_IN)
+}
+
 impl<'a, T: Transport> Renewer<'a, T> {
     pub fn new(
         store: &'a dyn SessionStore,
@@ -87,12 +93,20 @@ impl<'a, T: Transport> Renewer<'a, T> {
 
     /// `held`, the session the command has, renewed first as
     /// [`fresh`](Self::fresh) does it: before each request of a command that
-    /// runs for long. Nothing is read while it is in date. A session renewed by
-    /// another process is taken when it is the same account's.
+    /// runs for long. While it is in date no keychain item is read; only
+    /// whether it may still be stored is asked
+    /// ([`SessionStore::may_be_stored`]), so a sign-in removed meanwhile ends the
+    /// run ([`CliError::Auth`] with `Reason::NoCredential`). A run on
+    /// `CredentialStore`, one keychain item per session, cannot tell without a
+    /// read and notices it only at its next renewal. A session renewed by another process is taken
+    /// when it is the same account's.
     pub fn keep_fresh(&self, held: &SmartSession, now: u64) -> Result<SmartSession, CliError> {
-        match self.due(held, now) {
-            false => Ok(held.clone()),
-            true => self.renew_due(held, now),
+        if self.due(held, now) {
+            return self.renew_due(held, now);
+        }
+        match self.store.may_be_stored(&held.account())? {
+            true => Ok(held.clone()),
+            false => Err(not_signed_in()),
         }
     }
 
@@ -134,11 +148,7 @@ impl<'a, T: Transport> Renewer<'a, T> {
     }
 
     fn load(&self, account: &str) -> Result<SmartSession, CliError> {
-        self.store.load(account)?.ok_or_else(|| {
-            CliError::Auth("not signed in to this organization for this patient".into())
-                .because(Reason::NoCredential)
-                .with_remedy(remedy::SIGN_IN)
-        })
+        self.store.load(account)?.ok_or_else(not_signed_in)
     }
 
     /// Grant and store under the lock. A grant the server refused

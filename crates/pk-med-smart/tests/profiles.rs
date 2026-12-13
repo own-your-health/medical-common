@@ -192,6 +192,26 @@ fn many_sessions_cost_one_keychain_read() {
     assert_eq!(keys.writes(), 1, "one item ever written");
 }
 
+/// A run asks before each request whether its sign-in is still there.
+#[test]
+fn whether_a_session_is_stored_is_told_without_the_key() {
+    let dir = Dir::new();
+    let keys = Arc::new(MemoryKeys::new());
+    let acct = account("org-1", PATIENT);
+    sessions(&dir.vault(&keys), "adult1")
+        .save(&session("org-1", PATIENT, "token"))
+        .unwrap();
+    // A vault that has not read its key yet.
+    let (vault, reads) = (dir.vault(&keys), keys.reads());
+    let one = sessions(&vault, "adult1");
+    assert!(one.may_be_stored(&acct).unwrap());
+    assert!(!one.may_be_stored(&account("org-2", PATIENT)).unwrap());
+    assert!(!sessions(&vault, "adult2").may_be_stored(&acct).unwrap());
+    one.delete(&acct).unwrap();
+    assert!(!one.may_be_stored(&acct).unwrap());
+    assert_eq!(keys.reads(), reads);
+}
+
 #[test]
 fn an_account_of_another_shape_is_refused() {
     let dir = Dir::new();

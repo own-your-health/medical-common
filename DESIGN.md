@@ -37,7 +37,9 @@ sessions by its storage name (§3.2) and adds the `--files` flag with its
 check and the tests of a command table (§1.1); v0.6.17 moves to cli-common
 v0.56.0 (§5), tells a lost session from one the keychain did not give, ends a
 sign-in at the server (§3.2) and keeps a command to one account (§3.3); v0.6.18
-tells a session a newer release wrote in another shape from a damaged one (§3.2).
+tells a session a newer release wrote in another shape from a damaged one (§3.2);
+v0.6.19 ends a run at its first failed renewal (§2.2) and when its sign-in was
+removed meanwhile (§3.3).
 §3.6 says why no portal sign-in is scripted.
 
 This document is the specification of the profile, in the style of
@@ -893,12 +895,22 @@ code runs over `pk_cli_http::BlockingTransport` (driven with
   a 401 it is called once more with the refused token, so it can renew
   (`pk_med_smart::Renewer::after_refusal`). The request then goes once
   more with what it returns, unless that is the same token; a second 401
-  is the answer (exit 3). An error from the source is the request's error,
-  and nothing is sent. A fixed bearer is never renewed. The source should
+  is the answer (exit 3). A fixed bearer is never renewed. The source should
   be cheap: keep the session in memory, pass it to
   `Renewer::keep_fresh` before a request and to `after_refusal` after a 401,
   and replace it with what either returns. The keychain is read only when a
-  renewal is due.
+  renewal is due. A sign-in removed meanwhile ends the run, at its next request
+  for a profile's sessions in the vault and at its next renewal on
+  `CredentialStore` (§3.3).
+- **The first error from the source ends the run.** It is the request's error,
+  with nothing sent, and that of every later request of the client: the source is
+  not asked again. So a token endpoint that is down is asked once, not once for
+  each of an export's thousand requests. It is what `RunRenewal` of cli-common
+  v0.57.0 does for a CLI without this client. `failed()` gives that error. A loop
+  that leaves out what failed and goes on must not take it for an error of one
+  item, or the export ends `"complete": true` with the rest missing: it passes
+  each error through `skippable(e)?` before it records a skip, which is `e`, or
+  the run's end. One client is one run; a server makes one for each call.
 - Every request goes to the base's own origin; the bearer and extra headers
   (`header("Epic-Client-ID", …)`) never leave it. A `next` link or a Binary
   reference on another origin is refused (exit 5). The base must be `https`,
@@ -1127,7 +1139,7 @@ config's profiles as they are. `save` calls it and stores nothing for a
 profile that was removed since the command read `stored`. A `Renewer` and
 `migrate_sessions` ask the same (`SessionStore::may_save`) under the refresh
 lock, before a refresh token is spent or an item moved. A store of the CLI's
-own that wraps this one passes `may_save` on. A CLI's other secrets (a
+own that wraps this one passes `may_save` and `may_be_stored` on. A CLI's other secrets (a
 confidential client's secret) go in the same vault under a name with a
 leading `_` (`_client-secret`), which no storage name has, so the CLI still
 reads one item and a profile's listing never includes them. The account,
@@ -1250,7 +1262,14 @@ patient's id.
   before releasing the lock. Two processes never spend one refresh token.
   It is how a command starts.
 - `keep_fresh(&held, now)` is the same for the session the command has, before
-  a later request. In date, it is returned and nothing is read.
+  a later request. In date, it is returned and no keychain item is read. It
+  only asks whether the session may still be stored
+  (`SessionStore::may_be_stored`: `false` is certainly removed, `true` only that it
+  may be there). `ProfileSessions` looks for the vault entry's file, so `auth
+  logout`, `profiles remove` or `auth reset` in another terminal ends a running
+  export at its next request: exit 3, `Reason::NoCredential`. `CredentialStore`
+  always answers `true`, since the keychain tells only by a read that can raise a
+  dialog for each request: a run on it notices a removal only at its next renewal.
 - `after_refusal(&held, now)` renews after a 401 on `held`'s access token,
   unless another process already replaced it.
 - **A command stays with the account it started for.** Another command can sign
@@ -1668,10 +1687,10 @@ them at run time.
 Pin a tag, never a branch or a path:
 
 ```toml
-pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
-pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }
-pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
-pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }   # features = ["test-util"] for §4.6
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.19" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
+pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.19" }
+pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.19" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
+pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.19" }   # features = ["test-util"] for §4.6
 ```
 
 Each medical-common tag pins one cli-common tag for every `pk-cli-*` crate,
@@ -1723,3 +1742,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.16 | v0.55.0 |
 | v0.6.17 | v0.56.0 |
 | v0.6.18 | v0.56.0 |
+| v0.6.19 | v0.56.0 |

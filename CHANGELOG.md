@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.6.19 — 2026-12-12
+
+Stays on cli-common v0.56.0.
+
+Fixed:
+
+- A run whose token could not be renewed, with the token endpoint down, asked it
+  again for each request left. A CLI that skips what fails then ended an export as
+  complete without those records. The first error of a `FhirClient::bearer_with`
+  source is now that of every later request of the client, with nothing sent.
+  `FhirClient::failed` gives it, and `FhirClient::skippable(e)?` tells a loop
+  whether `e` may be recorded as a skip.
+- A run went on with a sign-in that `auth logout`, `profiles remove` or `auth
+  reset` had removed, until its token lapsed. `Renewer::keep_fresh` now asks before
+  each request whether the session is still stored, and is exit 3,
+  `Reason::NoCredential`, when it was removed. It reads no keychain item for that.
+
+In a CLI: put `client.skippable(e)?` where an export or a batch download turns an
+error into a skip, and drop a latch of its own. The client must be made for one run.
+
+Breaking to compile:
+
+| Code | Change to |
+|---|---|
+| `impl SessionStore for …` | `may_be_stored(account)` is required: `false` when the session was certainly removed, `true` when it may be there. A wrapper passes it on. It is asked before each request, so it must be cheap and raise no keychain dialog |
+
+`ProfileSessions` answers from the vault entry's file. `CredentialStore` always
+answers `true`, so a run on it notices a removal only at its next renewal.
+
 ## v0.6.18 — 2026-12-12
 
 Stays on cli-common v0.56.0. Nothing to change in a CLI.

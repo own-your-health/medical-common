@@ -300,6 +300,15 @@ pub trait SessionStore {
     /// store. A store with no profiles answers `Ok(())`, and one that wraps
     /// another passes the question on.
     fn may_save(&self) -> Result<(), CliError>;
+
+    /// Whether a session may still be stored at `account`, readable or not:
+    /// `false` when it was certainly removed, `true` when it may be there.
+    /// [`Renewer::keep_fresh`](crate::Renewer::keep_fresh) asks before each
+    /// request of a run, so a sign-in removed meanwhile ends it. It must be
+    /// cheap and raise no keychain dialog. A store that cannot tell without one
+    /// answers `true`, as [`CredentialStore`] does; one that wraps another
+    /// passes the question on.
+    fn may_be_stored(&self, account: &str) -> Result<bool, CliError>;
 }
 
 /// What a read of a store gave, as a session: the text of one that does not
@@ -416,6 +425,12 @@ impl SessionStore for CredentialStore {
     fn may_save(&self) -> Result<(), CliError> {
         Ok(())
     }
+
+    /// Always `true`: the keychain tells only by a read of the item, which can
+    /// raise a dialog for each request. The next renewal finds it gone.
+    fn may_be_stored(&self, _: &str) -> Result<bool, CliError> {
+        Ok(true)
+    }
 }
 
 /// Sessions in memory, for tests: nothing touches the keychain. It is
@@ -457,6 +472,10 @@ impl SessionStore for MemoryStore {
 
     fn may_save(&self) -> Result<(), CliError> {
         Ok(())
+    }
+
+    fn may_be_stored(&self, account: &str) -> Result<bool, CliError> {
+        Ok(self.items().contains_key(account))
     }
 }
 
