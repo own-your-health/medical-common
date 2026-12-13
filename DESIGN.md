@@ -36,7 +36,8 @@ cli-common v0.55.0 (§5), takes its `profiles` subcommand, keys a profile's
 sessions by its storage name (§3.2) and adds the `--files` flag with its
 check and the tests of a command table (§1.1); v0.6.17 moves to cli-common
 v0.56.0 (§5), tells a lost session from one the keychain did not give, ends a
-sign-in at the server (§3.2) and keeps a command to one account (§3.3).
+sign-in at the server (§3.2) and keeps a command to one account (§3.3); v0.6.18
+tells a session a newer release wrote in another shape from a damaged one (§3.2).
 §3.6 says why no portal sign-in is scripted.
 
 This document is the specification of the profile, in the style of
@@ -1226,7 +1227,7 @@ patient's id.
 
 | Field | |
 |---|---|
-| `format` | the item's shape, `SESSION_FORMAT` (1). Every write stamps the writer's own format, whatever format the item was read with. A release refuses an item with a newer format ("written by a newer release of this CLI", remedy `UPDATE`) rather than read it in its own shape and write it back. An item without one is format 1 |
+| `format` | the item's shape, `SESSION_FORMAT` (1). Every write stamps the writer's own format, whatever format the item was read with. A release refuses an item with a newer format ("written by a newer release of this CLI", remedy `UPDATE`) rather than read it in its own shape and write it back. It looks at `format` before the rest, so a newer item in another shape is refused the same way and never called damaged. An item without one is format 1 |
 | `organization`, `patient`, `fhir_user` | who the sign-in is for |
 | `sign_in_id` | a random id of the sign-in, kept by each renewal; a session an earlier release stored gets one at its next renewal (§3.3) |
 | `fhir_base`, `issuer`, `token_endpoint` | where it was made; renewal reads these, not a fresh discovery |
@@ -1667,10 +1668,10 @@ them at run time.
 Pin a tag, never a branch or a path:
 
 ```toml
-pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
-pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }
-pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
-pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.17" }   # features = ["test-util"] for §4.6
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }   # features = ["test-util"] in dev-dependencies for §1.1's tests
+pk-med-fhir = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }
+pk-med-smart = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }   # features = ["rsa"] for §3.4, ["browser"] for the window (§3.1)
+pk-med-dicom = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.18" }   # features = ["test-util"] for §4.6
 ```
 
 Each medical-common tag pins one cli-common tag for every `pk-cli-*` crate,
@@ -1721,3 +1722,4 @@ new URL in one change, with the tag it already pins, a regenerated
 | v0.6.15 | v0.51.0 |
 | v0.6.16 | v0.55.0 |
 | v0.6.17 | v0.56.0 |
+| v0.6.18 | v0.56.0 |
