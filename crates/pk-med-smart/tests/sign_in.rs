@@ -1060,7 +1060,8 @@ fn a_command_never_goes_on_as_another_account() {
     let renewer = Renewer::new(&store, &lock, &oauth, &client, &NoQuirks);
     let sent = mock.requests().len();
 
-    // In date: nothing is read, whatever is stored.
+    // In date: the one the command has, whatever is stored.
+    store.save(&held).unwrap();
     assert_eq!(
         renewer.keep_fresh(&held, NOW).unwrap().tokens.access_token,
         held.tokens.access_token
@@ -1103,6 +1104,25 @@ fn a_command_never_goes_on_as_another_account() {
         assert_eq!(now.tokens.access_token, "renewed-elsewhere");
     }
     assert_eq!(mock.requests().len(), sent);
+}
+
+/// `auth logout`, `profiles remove` or `auth reset` in another terminal ends a
+/// run whose token is still in date, at its next request and with nothing sent.
+#[test]
+fn a_sign_in_removed_meanwhile_ends_the_run() {
+    let mock = MockServer::start();
+    let client = ClientAuth::public(CLIENT_ID);
+    let held = sign_in(&mock, &client, &NoQuirks);
+    let sent = mock.requests().len();
+    let (lock, oauth) = (lock(), oauth());
+    let store = MemoryStore::default();
+    store.save(&held).unwrap();
+    let renewer = Renewer::new(&store, &lock, &oauth, &client, &NoQuirks);
+    assert!(renewer.keep_fresh(&held, NOW).is_ok());
+    store.delete(&held.account()).unwrap();
+    let e = renewer.keep_fresh(&held, NOW).unwrap_err();
+    assert_eq!((e.exit_code(), e.reason()), (3, Some(Reason::NoCredential)));
+    assert_eq!(mock.requests().len(), sent, "nothing is sent");
 }
 
 /// A server that names neither the patient nor the person. In the middle of a

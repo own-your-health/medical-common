@@ -300,6 +300,15 @@ pub trait SessionStore {
     /// store. A store with no profiles answers `Ok(())`, and one that wraps
     /// another passes the question on.
     fn may_save(&self) -> Result<(), CliError>;
+
+    /// Whether a session is stored at `account`, readable or not.
+    /// [`Renewer::keep_fresh`](crate::Renewer::keep_fresh) asks before each
+    /// request of a run, so a sign-in removed meanwhile ends it. It must be
+    /// cheap and raise no keychain dialog. A store that wraps another passes it
+    /// on; one that cannot tell without a dialog answers `true`.
+    fn contains(&self, account: &str) -> Result<bool, CliError> {
+        Ok(!matches!(self.held(account)?, Held::Nothing))
+    }
 }
 
 /// What a read of a store gave, as a session: the text of one that does not
@@ -415,6 +424,12 @@ impl SessionStore for CredentialStore {
 
     fn may_save(&self) -> Result<(), CliError> {
         Ok(())
+    }
+
+    /// `true`: the keychain tells only by a read of the item, which can raise a
+    /// dialog for each request. The next renewal finds it gone.
+    fn contains(&self, _: &str) -> Result<bool, CliError> {
+        Ok(true)
     }
 }
 

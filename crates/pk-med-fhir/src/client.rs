@@ -1,5 +1,6 @@
 //! A FHIR read client over the family's transport seam.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use pk_cli_core::transport::{
@@ -34,7 +35,31 @@ type RetryReport = Box<dyn Fn(&str) + Send + Sync>;
 enum Bearer {
     None,
     Fixed(Secret),
-    Source(TokenSource),
+    Source(Source),
+}
+
+/// A run's token source, and the first error it gave: a run has one sign-in, so
+/// the request after that has no token either.
+struct Source {
+    token: TokenSource,
+    failed: Mutex<Option<CliError>>,
+}
+
+impl Source {
+    fn failed(&self) -> Option<CliError> {
+        let failed = self.failed.lock();
+        failed.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn token(&self, refused: Option<&Secret>) -> Result<Secret, CliError> {
+        if let Some(e) = self.failed() {
+            return Err(e);
+        }
+        (self.token)(refused).map_err(|e| {
+            let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+            failed.get_or_insert(e).clone()
+        })
+    }
 }
 
 /// Whether and how long to wait and ask again after an answer that says
@@ -349,14 +374,48 @@ impl<T: Transport> FhirClient<T> {
     /// before every request, a retry included, with `None`. After a 401 it is
     /// called once more with the refused token, so it can renew
     /// (`pk_med_smart::Renewer::after_refusal`), and the request goes again
-    /// with what it returns, unless that is the same token. An error from it
-    /// is the request's error.
+    /// with what it returns, unless that is the same token.
+    ///
+    /// An error from it is the request's error, and that of every later request
+    /// of this client, with nothing sent and the source not asked again: a token
+    /// endpoint that is down is asked once, not once for each of a run's
+    /// requests. A loop that leaves out what failed and goes on asks
+    /// [`skippable`](Self::skippable) first. Make a client for each run, and in a
+    /// server for each call.
     pub fn bearer_with(
         mut self,
         source: impl Fn(Option<&Secret>) -> Result<Secret, CliError> + Send + Sync + 'static,
     ) -> Self {
-        self.bearer = Bearer::Source(Box::new(source));
+        self.bearer = Bearer::Source(Source {
+            token: Box::new(source),
+            failed: Mutex::new(None),
+        });
         self
+    }
+
+    /// The error that ended this run: the first one its token source gave
+    /// ([`bearer_with`](Self::bearer_with)). No later request is sent.
+    pub fn failed(&self) -> Option<CliError> {
+        match &self.bearer {
+            Bearer::Source(source) => source.failed(),
+            Bearer::None | Bearer::Fixed(_) => None,
+        }
+    }
+
+    /// Whether a run may leave out what `e` is about and go on: `e` itself, to
+    /// record as a skip, or as the error the one that ended the run
+    /// ([`failed`](Self::failed)), which says nothing of the item asked for and
+    /// would be that of all that is left. An export that records the second as a
+    /// skip ends complete without most of its records.
+    ///
+    /// ```text
+    /// Err(e) => skipped.push(skip_for(client.skippable(e)?)),
+    /// ```
+    pub fn skippable(&self, e: CliError) -> Result<CliError, CliError> {
+        match self.failed() {
+            Some(ended) => Err(ended),
+            None => Ok(e),
+        }
     }
 
     /// Told of each wait before a retry, with one line for a person
@@ -652,7 +711,7 @@ impl<T: Transport> FhirClient<T> {
                 Bearer::Source(source) => {
                     let token = match renewed.take() {
                         Some(token) => token,
-                        None => source(None)?,
+                        None => source.token(None)?,
                     };
                     request = request.header("Authorization", format!("Bearer {}", token.expose()));
                     Some(token)
@@ -691,7 +750,7 @@ impl<T: Transport> FhirClient<T> {
             if response.status == 401 && !renewal_spent {
                 if let (Bearer::Source(source), Some(refused)) = (&self.bearer, &sourced) {
                     renewal_spent = true;
-                    let fresh = source(Some(refused))?;
+                    let fresh = source.token(Some(refused))?;
                     if fresh.expose() != refused.expose() {
                         renewed = Some(fresh);
                         continue;
@@ -1585,6 +1644,46 @@ mod tests {
         let err = block_on(c.read("Patient", "p1")).unwrap_err();
         assert_eq!(err.reason(), Some(Reason::NoCredential));
         assert!(c.transport().seen.borrow().is_empty());
+    }
+
+    /// A token endpoint that is down is asked once in a run, and no loop over the
+    /// rest takes its error for that of one item.
+    #[test]
+    fn the_first_renewal_that_fails_ends_the_run() {
+        // The token is due before a request, or a request is answered 401.
+        for due in [true, false] {
+            let (lapsed, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(0)));
+            let (is_due, count) = (lapsed.clone(), asked.clone());
+            let mut answers = vec![json(PATIENT), HttpResponse::new(404, "")];
+            answers.extend((!due).then(|| HttpResponse::new(401, "")));
+            let sent = answers.len();
+            let c = FhirClient::new(Canned::with(answers), BASE, "pk-test", "0")
+                .unwrap()
+                .bearer_with(move |refused| {
+                    if refused.is_none() && !is_due.load(Ordering::SeqCst) {
+                        return Ok(Secret::new("t"));
+                    }
+                    *count.lock().unwrap() += 1;
+                    let n = *count.lock().unwrap();
+                    Err(CliError::Upstream(format!("the token endpoint, try {n}")))
+                });
+            block_on(c.read("Patient", "p1")).unwrap();
+            // An error of one item: the run goes on without it.
+            let missing = block_on(c.read("Patient", "p2")).unwrap_err();
+            assert_eq!(c.failed(), None);
+            assert_eq!(c.skippable(missing.clone()), Ok(missing.clone()));
+
+            lapsed.store(due, Ordering::SeqCst);
+            let down = CliError::Upstream("the token endpoint, try 1".into());
+            for _ in 0..3 {
+                assert_eq!(block_on(c.read("Patient", "p3")).unwrap_err(), down);
+                assert_eq!(c.failed(), Some(down.clone()));
+                // Whatever error the loop has in hand.
+                assert_eq!(c.skippable(missing.clone()), Err(down.clone()));
+            }
+            assert_eq!(*asked.lock().unwrap(), 1);
+            assert_eq!(c.transport().seen.borrow().len(), sent);
+        }
     }
 
     #[test]

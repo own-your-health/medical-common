@@ -207,6 +207,11 @@ impl SessionStore for ProfileSessions<'_> {
     fn may_save(&self) -> Result<(), CliError> {
         (self.configured)()?.holder(&self.profile).map(drop)
     }
+
+    /// The entry's file is there. Reads no keychain item.
+    fn contains(&self, account: &str) -> Result<bool, CliError> {
+        self.vault.contains(&self.entry_name(account)?)
+    }
 }
 
 /// Move the sessions at `accounts` from `from` (the keychain, one item each:
