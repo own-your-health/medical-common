@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.18 — 2026-12-12
+
+Stays on cli-common v0.56.0. Nothing to change in a CLI.
+
+Fixed:
+
+- `pk-med-smart` called a session that a newer release wrote in another shape
+  damaged (`CredentialUnreadable`), with the advice to clear it, and
+  `SessionStore::held` gave it as lost, over which a sign-in, a sign-out or
+  `migrate_sessions` may remove it. `decode_session` now looks at `format` before
+  the rest: it is an error with the remedy `UPDATE`, as one in the same shape was.
+
 ## v0.6.17 — 2026-12-12
 
 Pins cli-common v0.56.0 (v0.6.16 pinned v0.55.0). Read its CHANGELOG first: the

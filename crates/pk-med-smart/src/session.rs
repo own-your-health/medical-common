@@ -324,10 +324,26 @@ pub(crate) fn held_session(
 /// Read a stored session. The error names a line and a column, never a
 /// value (serde's own message would quote one: a token) and never the
 /// account (it holds the patient's id). One that does not read has the reason
-/// `CredentialUnreadable`. A newer [`SmartSession::format`] is refused with no
-/// reason: it is not damaged, and only this release cannot use it.
+/// `CredentialUnreadable`. A newer [`SmartSession::format`] is looked at first and
+/// refused with no reason, whatever the shape of the rest: it is not damaged, and
+/// only this release cannot use it.
 pub fn decode_session(text: &str) -> Result<SmartSession, CliError> {
-    let session: SmartSession = serde_json::from_str(text).map_err(|e| {
+    /// The stamp alone, which reads in any later shape.
+    #[derive(Deserialize)]
+    struct Stamp {
+        #[serde(default)]
+        format: Value,
+    }
+    let stamp: Option<Stamp> = serde_json::from_str(text).ok();
+    let format = stamp.and_then(|s| s.format.as_u64()).unwrap_or_default();
+    if format > u64::from(SESSION_FORMAT) {
+        return Err(CliError::Keychain(format!(
+            "a stored SMART session has format {format}, written by a newer release of this CLI \
+             (this one reads up to {SESSION_FORMAT})"
+        ))
+        .with_remedy(remedy::UPDATE));
+    }
+    serde_json::from_str(text).map_err(|e| {
         CliError::Keychain(format!(
             "a stored SMART session does not read (line {}, column {})",
             e.line(),
@@ -335,16 +351,7 @@ pub fn decode_session(text: &str) -> Result<SmartSession, CliError> {
         ))
         .because(Reason::CredentialUnreadable)
         .with_remedy(remedy::CLEAR_AND_SIGN_IN_AGAIN)
-    })?;
-    if session.format > SESSION_FORMAT {
-        return Err(CliError::Keychain(format!(
-            "a stored SMART session has format {}, written by a newer release of this CLI \
-             (this one reads up to {SESSION_FORMAT})",
-            session.format
-        ))
-        .with_remedy(remedy::UPDATE));
-    }
-    Ok(session)
+    })
 }
 
 /// The session as stored, stamped with this release's [`SESSION_FORMAT`]
@@ -487,6 +494,34 @@ mod tests {
         assert!(err.to_string().contains("newer release"), "{err}");
         assert_eq!(err.remedy(), Some(crate::remedy::UPDATE));
         assert!(!err.message().contains("update"), "{err}");
+    }
+
+    /// A newer release can give the session another shape: it is still not called
+    /// damaged, over which a CLI would remove it. Damage is no format of its own.
+    #[test]
+    fn a_newer_format_in_another_shape_is_not_damaged() {
+        for text in [
+            r#"{"format":2}"#,
+            r#"{"format":2,"tokens":["synthetic-secret-token"],"organization":{"id":1}}"#,
+            r#"{"tokens":null,"format":99}"#,
+        ] {
+            let err = decode_session(text).unwrap_err();
+            assert_eq!(err.remedy(), Some(crate::remedy::UPDATE), "{err}");
+            assert_eq!(err.reason(), None, "{err}");
+            assert!(!err.to_string().contains("synthetic"), "{err}");
+            let held = held_session(Ok(Some(Secret::new(text))));
+            assert!(held.is_err(), "{text} was given as a session that can go");
+        }
+        for text in [
+            "not json",
+            "[]",
+            r#"{"format":1}"#,
+            r#"{"format":"2"}"#,
+            r#"{"version":1,"access_token":"synthetic-secret-token"}"#,
+        ] {
+            let held = held_session(Ok(Some(Secret::new(text)))).unwrap();
+            assert!(matches!(held, Held::Lost(_)), "{text}");
+        }
     }
 
     #[test]
