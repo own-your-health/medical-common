@@ -899,7 +899,9 @@ code runs over `pk_cli_http::BlockingTransport` (driven with
   be cheap: keep the session in memory, pass it to
   `Renewer::keep_fresh` before a request and to `after_refusal` after a 401,
   and replace it with what either returns. The keychain is read only when a
-  renewal is due; a sign-in removed meanwhile ends the run.
+  renewal is due. A sign-in removed meanwhile ends the run, at its next request
+  for a profile's sessions in the vault and at its next renewal on
+  `CredentialStore` (§3.3).
 - **The first error from the source ends the run.** It is the request's error,
   with nothing sent, and that of every later request of the client: the source is
   not asked again. So a token endpoint that is down is asked once, not once for
@@ -1137,7 +1139,7 @@ config's profiles as they are. `save` calls it and stores nothing for a
 profile that was removed since the command read `stored`. A `Renewer` and
 `migrate_sessions` ask the same (`SessionStore::may_save`) under the refresh
 lock, before a refresh token is spent or an item moved. A store of the CLI's
-own that wraps this one passes `may_save` on. A CLI's other secrets (a
+own that wraps this one passes `may_save` and `may_be_stored` on. A CLI's other secrets (a
 confidential client's secret) go in the same vault under a name with a
 leading `_` (`_client-secret`), which no storage name has, so the CLI still
 reads one item and a profile's listing never includes them. The account,
@@ -1261,10 +1263,13 @@ patient's id.
   It is how a command starts.
 - `keep_fresh(&held, now)` is the same for the session the command has, before
   a later request. In date, it is returned and no keychain item is read. It
-  only asks whether the session is still stored (`SessionStore::contains`, for a
-  profile's sign-ins the vault entry's file), so `auth logout`, `profiles
-  remove` or `auth reset` in another terminal ends a running export at its next
-  request: exit 3, `Reason::NoCredential`.
+  only asks whether the session may still be stored
+  (`SessionStore::may_be_stored`: `false` is certainly removed, `true` only that it
+  may be there). `ProfileSessions` looks for the vault entry's file, so `auth
+  logout`, `profiles remove` or `auth reset` in another terminal ends a running
+  export at its next request: exit 3, `Reason::NoCredential`. `CredentialStore`
+  always answers `true`, since the keychain tells only by a read that can raise a
+  dialog for each request: a run on it notices a removal only at its next renewal.
 - `after_refusal(&held, now)` renews after a 401 on `held`'s access token,
   unless another process already replaced it.
 - **A command stays with the account it started for.** Another command can sign

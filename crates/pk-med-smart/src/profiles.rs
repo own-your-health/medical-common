@@ -209,7 +209,7 @@ impl SessionStore for ProfileSessions<'_> {
     }
 
     /// The entry's file is there. Reads no keychain item.
-    fn contains(&self, account: &str) -> Result<bool, CliError> {
+    fn may_be_stored(&self, account: &str) -> Result<bool, CliError> {
         self.vault.contains(&self.entry_name(account)?)
     }
 }

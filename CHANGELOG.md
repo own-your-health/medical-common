@@ -15,14 +15,19 @@ Fixed:
 - A run went on with a sign-in that `auth logout`, `profiles remove` or `auth
   reset` had removed, until its token lapsed. `Renewer::keep_fresh` now asks before
   each request whether the session is still stored, and is exit 3,
-  `Reason::NoCredential`, when it is not. It reads no keychain item for that.
+  `Reason::NoCredential`, when it was removed. It reads no keychain item for that.
 
 In a CLI: put `client.skippable(e)?` where an export or a batch download turns an
 error into a skip, and drop a latch of its own. The client must be made for one run.
 
-A CLI on `ProfileSessions` gets the second with the new tag. A `SessionStore` of its
-own that wraps another passes the new method `contains(account)` on to it. Without
-that the default reads the session through `held`.
+Breaking to compile:
+
+| Code | Change to |
+|---|---|
+| `impl SessionStore for …` | `may_be_stored(account)` is required: `false` when the session was certainly removed, `true` when it may be there. A wrapper passes it on. It is asked before each request, so it must be cheap and raise no keychain dialog |
+
+`ProfileSessions` answers from the vault entry's file. `CredentialStore` always
+answers `true`, so a run on it notices a removal only at its next renewal.
 
 ## v0.6.18 — 2026-12-12
 

@@ -94,15 +94,17 @@ impl<'a, T: Transport> Renewer<'a, T> {
     /// `held`, the session the command has, renewed first as
     /// [`fresh`](Self::fresh) does it: before each request of a command that
     /// runs for long. While it is in date no keychain item is read; only
-    /// whether it is still stored is asked ([`SessionStore::contains`]), so a
-    /// sign-in removed meanwhile ends the run ([`CliError::Auth`] with
-    /// `Reason::NoCredential`). A session renewed by another process is taken
+    /// whether it may still be stored is asked
+    /// ([`SessionStore::may_be_stored`]), so a sign-in removed meanwhile ends the
+    /// run ([`CliError::Auth`] with `Reason::NoCredential`). A run on
+    /// `CredentialStore`, one keychain item per session, cannot tell without a
+    /// read and notices it only at its next renewal. A session renewed by another process is taken
     /// when it is the same account's.
     pub fn keep_fresh(&self, held: &SmartSession, now: u64) -> Result<SmartSession, CliError> {
         if self.due(held, now) {
             return self.renew_due(held, now);
         }
-        match self.store.contains(&held.account())? {
+        match self.store.may_be_stored(&held.account())? {
             true => Ok(held.clone()),
             false => Err(not_signed_in()),
         }

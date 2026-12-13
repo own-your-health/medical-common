@@ -204,11 +204,11 @@ fn whether_a_session_is_stored_is_told_without_the_key() {
     // A vault that has not read its key yet.
     let (vault, reads) = (dir.vault(&keys), keys.reads());
     let one = sessions(&vault, "adult1");
-    assert!(one.contains(&acct).unwrap());
-    assert!(!one.contains(&account("org-2", PATIENT)).unwrap());
-    assert!(!sessions(&vault, "adult2").contains(&acct).unwrap());
+    assert!(one.may_be_stored(&acct).unwrap());
+    assert!(!one.may_be_stored(&account("org-2", PATIENT)).unwrap());
+    assert!(!sessions(&vault, "adult2").may_be_stored(&acct).unwrap());
     one.delete(&acct).unwrap();
-    assert!(!one.contains(&acct).unwrap());
+    assert!(!one.may_be_stored(&acct).unwrap());
     assert_eq!(keys.reads(), reads);
 }
 
