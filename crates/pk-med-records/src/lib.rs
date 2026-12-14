@@ -42,7 +42,8 @@ pub use profile::{
     SourceHelp,
 };
 pub use stream::{
-    Finished, Header, Item, RecordsReader, RecordsWriter, Skip, Source, StreamError, Trailer,
-    TrailerError, END_SCHEMA, MAX_LINE_BYTES, STREAM_SCHEMA,
+    fail_before_header, fail_before_header_to, Finished, Header, Item, RecordsReader,
+    RecordsWriter, Skip, Source, StreamError, Trailer, TrailerError, END_SCHEMA, MAX_LINE_BYTES,
+    STREAM_SCHEMA,
 };
 pub use timestamp::Timestamp;

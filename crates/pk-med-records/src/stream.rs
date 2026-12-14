@@ -197,6 +197,13 @@ pub struct TrailerError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    /// The error's typed cause, as `--json` errors give it (`error.reason`:
+    /// `key_not_read`, `credential_refused`, ...); v0.6.20 and later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What to do about it, as `--json` errors give it; v0.6.20 and later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
 }
 
 impl From<&CliError> for TrailerError {
@@ -205,8 +212,28 @@ impl From<&CliError> for TrailerError {
             code: err.code().to_string(),
             message: err.message().to_string(),
             exit_code: Some(err.exit_code()),
+            reason: err.reason().map(|r| r.slug().to_string()),
+            remedy: err.remedy().map(str::to_string),
         }
     }
+}
+
+/// End a `--ndjson` export that failed before its header: the error as
+/// every family CLI prints it on stderr (`error: <message> — <remedy>`), then
+/// its `--json` error document (`{"error": {code, message, reason?,
+/// remedy?}}`) as stderr's last line, so a caller such as medrec reads its
+/// reason. Nothing goes to stdout: the stream had not started, and
+/// `--ndjson --json` stays refused. The exit code to end with.
+pub fn fail_before_header(err: &CliError) -> i32 {
+    let _ = fail_before_header_to(&mut std::io::stderr().lock(), err);
+    err.exit_code()
+}
+
+/// [`fail_before_header`] into `out`.
+pub fn fail_before_header_to(out: &mut impl Write, err: &CliError) -> std::io::Result<()> {
+    writeln!(out, "error: {err}")?;
+    writeln!(out, "{}", err.to_json())?;
+    out.flush()
 }
 
 /// The last line.
@@ -702,6 +729,59 @@ impl<R: BufRead> Iterator for RecordsReader<R> {
                 Some(Err(e))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod error_document {
+    use super::*;
+    use pk_cli_core::Reason;
+
+    /// A failure after the header: the trailer's error has the reason and
+    /// the remedy `--json` would give, and reads back.
+    #[test]
+    fn a_trailer_carries_the_errors_reason_and_remedy() {
+        let err = CliError::Auth("the keychain refused the read".into())
+            .because(Reason::KeyNotRead)
+            .with_remedy("run `x auth key` at the screen");
+        let t = TrailerError::from(&err);
+        assert_eq!(t.reason.as_deref(), Some("key_not_read"));
+        assert_eq!(t.remedy.as_deref(), Some("run `x auth key` at the screen"));
+        assert_eq!(t.message, "the keychain refused the read");
+        let back: TrailerError = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back, t);
+        // Without either, neither is written, and an older trailer reads.
+        let plain = TrailerError::from(&CliError::Upstream("503".into()));
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(
+            !text.contains("reason") && !text.contains("remedy"),
+            "{text}"
+        );
+        let old: TrailerError =
+            serde_json::from_str(r#"{"code":"auth","message":"m","exit_code":3}"#).unwrap();
+        assert_eq!((old.reason, old.remedy), (None, None));
+    }
+
+    /// A failure before the header: the line people read, then the `--json`
+    /// document as the last line, with its reason and remedy.
+    #[test]
+    fn a_failure_before_the_header_ends_stderr_with_its_document() {
+        let err = CliError::Auth("no session is stored".into())
+            .because(Reason::NoCredential)
+            .with_remedy("x auth login --profile adult1");
+        let mut out = Vec::new();
+        fail_before_header_to(&mut out, &err).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "error: no session is stored \u{2014} x auth login --profile adult1"
+        );
+        let doc: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+        assert_eq!(doc, err.to_json());
+        assert_eq!(doc["error"]["reason"], "no_credential");
+        assert_eq!(doc["error"]["remedy"], "x auth login --profile adult1");
+        assert_eq!(lines.len(), 2);
     }
 }
 

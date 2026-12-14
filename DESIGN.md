@@ -517,7 +517,7 @@ writes `pk_med_fhir::RawResource` and never re-serializes a parsed value.
 | `counts` | required | resource lines written, by `resourceType` |
 | `skipped` | required | what was left out and why (`Skip`), possibly empty |
 | `finished_at` | optional | RFC 3339 UTC; a writer always sets it |
-| `error` | optional | with `complete: false`: `{code, message, exit_code?}`, `code` being piekstra-cli/1's error code (`auth`, `not_found`, `upstream`, ...) |
+| `error` | optional | with `complete: false`: `{code, message, exit_code?, reason?, remedy?}`, `code` being piekstra-cli/1's error code (`auth`, `not_found`, `upstream`, ...), `reason` and `remedy` as `--json` errors give them (v0.6.20 and later) |
 
 **`Skip`**: `{resource_type?, id?, search?, reason, code}`. `search` names a
 search left out (`Observation?category=laboratory`) with no patient id or
@@ -551,7 +551,11 @@ serve; those it served are in the stream.
 
 **Failure.** Nothing goes to stdout before the header, so a failure before
 the first request (no sign-in, a bad argument) is an ordinary error: the
-error DTO, exit 2, 3, 4 or 5. Once the header is out, the stream is the
+error DTO, exit 2, 3, 4 or 5. In `--ndjson` mode its `--json` document goes
+to stderr, as its last line, after the line a person reads
+(`fail_before_header`, v0.6.20 and later): a caller such as medrec reads its
+`error.reason` from there. `--ndjson --json` stays refused, so stdout holds
+the stream or nothing. Once the header is out, the stream is the
 output: a failure ends it with a trailer of `complete: false` and its
 `error`, and the CLI exits with that error's code (3, 4 or 5), writing no
 second JSON document. A failure of one search or one file is a `Skip`, not a

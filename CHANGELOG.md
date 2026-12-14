@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.6.20 — 2026-12-14
+
+Stays on cli-common v0.56.0.
+
+Added: an export's error says why, so a caller such as medrec can tell a
+keychain refusal (`key_not_read`) or a password step from a sign-in that ended.
+
+- `TrailerError` has `reason` and `remedy`, as `--json` errors give them, for a
+  failure after the header. Both are optional, omitted when absent, and ignored
+  by an older reader, so `records-stream/v1` holds.
+- `fail_before_header(err)` ends a `--ndjson` export that failed before its
+  header: `error: <message> — <remedy>` on stderr, then the `--json` error
+  document as stderr's last line, and the exit code to end with. Nothing goes to
+  stdout, and `--ndjson --json` stays refused. `fail_before_header_to(out, err)`
+  writes the same into `out`.
+
+In a CLI: where `main` ends a `records export --ndjson` run that failed,
+`std::process::exit(pk_med_records::fail_before_header(&e))` in place of the
+plain error line.
+
+Breaking to compile: `TrailerError { .. }` built field by field needs the two
+fields, or `TrailerError::from(&err)`. No CLI in the family builds one so.
+
 ## v0.6.19 — 2026-12-12
 
 Stays on cli-common v0.56.0.
