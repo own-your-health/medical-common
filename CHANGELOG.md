@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.6.21 — 2026-12-14
+
+Moves to cli-common v0.57.0 (from v0.56.0), so that a CLI can take v0.57.0: every
+`pk-cli-*` crate and medical-common are on one cli-common tag. Nothing else changes
+here; nothing in medical-common needed a change for it.
+
+What v0.57.0 changes for a CLI is in its own CHANGELOG: a key read without a
+terminal ends after 60 s (exit 3, `key_not_read`), a missing, unknown or malformed
+`--profile` has a reason (`profile_required`, `profile_unknown`, `profile_invalid`),
+so `CliError::Usage(_)` no longer matches it (match `e.base()`), and the first storage
+name written leaves `config.json.before-storage-names`.
+
 ## v0.6.20 — 2026-12-14
 
 Stays on cli-common v0.56.0.
