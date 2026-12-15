@@ -813,7 +813,7 @@ goes there.
 |---|---|
 | Its state, and which one it is | codings of `entityCodeableConcept`: `scheduled` (not paid, and not missed), `paid` or `missed`; and `first`, `next`, `last` |
 | Its amount and its date | `net` and `paymentDate` |
-| The number the site prints for it | `identifier.value` |
+| The number the site prints for it, as printed | `identifier.value` |
 | The payment that paid it, where the site says which | the extension `urn:pk-med:installment-payment`, `valueReference` the PaymentReconciliation |
 
 - **A plan carries only what the site states.** Every value but the `id`, the
@@ -841,12 +841,15 @@ goes there.
   statement's replace the earlier's.
 - **A store counts the PaymentReconciliation alone** for a paid installment,
   with or without the link to it.
-- **One plan is one resource in every statement.** Its id comes from the site's
-  number for it. When there is none, or it is not known to stay the same, the id
-  is a digest of facts no later statement changes (the patient, the account,
-  the start date, the installments in all, the total), never of the statement,
-  the remaining amount or a state. The bills on it have the ids their Invoices
-  have. A later stream's Contract replaces an earlier one's.
+- **One plan is one resource in every statement.** Its id is
+  `PlanId::from_number`, a digest of the site's number for it. When there is
+  none, or it is not known to stay the same, it is `PlanId::from_facts`, a
+  digest of the patient, the account, the start date, and the installments in
+  all and the total where the site states them: a site without a total has an
+  id all the same. Nothing a payment changes is in it, such as what is left,
+  missed or next. Both encodings are fixed, since another one would give every
+  stored plan a twin. The bills on the plan have the ids their Invoices have. A
+  later stream's Contract replaces an earlier one's.
 
 `pk_med_records::bill::plan` builds and reads it: `Plan::contract` and
 `Plan::read`.

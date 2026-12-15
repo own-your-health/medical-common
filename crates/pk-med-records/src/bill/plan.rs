@@ -7,6 +7,7 @@
 //! may name.
 
 use serde_json::{json, Map, Number, Value};
+use sha2::{Digest, Sha256};
 
 use super::{money, CURRENCY};
 
@@ -160,17 +161,146 @@ impl InstallmentState {
     }
 }
 
-/// One installment the source gives.
+/// A plan's resource id. A producer has two ways to one, here, so every
+/// producer and every release writes the same id for the same plan.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlanId(String);
+
+impl PlanId {
+    /// From the site's own number for the plan, when it is known to stay the
+    /// same from statement to statement. `system` is the one `Plan::number`
+    /// carries.
+    pub fn from_number(system: &str, number: &str) -> PlanId {
+        PlanId::digest(&["number", system, number])
+    }
+
+    /// From facts no payment changes, for a site without such a number:
+    /// `patient` and `account` are the references' ids, `start` when the plan
+    /// starts, and `count` (installments in all) and `total` what the site
+    /// states of them. Never what is left, missed or next. A producer passes
+    /// the same of the two in every statement: one that comes and goes would
+    /// change the id.
+    pub fn from_facts(
+        patient: &str,
+        account: &str,
+        start: &Day,
+        count: Option<u32>,
+        total: Option<&Number>,
+    ) -> PlanId {
+        PlanId::digest(&[
+            "facts",
+            patient,
+            account,
+            start.as_str(),
+            &count.map(|n| n.to_string()).unwrap_or_default(),
+            &total.map(plain).unwrap_or_default(),
+        ])
+    }
+
+    /// `plan-` and 24 hex digits of SHA-256 over `parts`, each as its length
+    /// in bytes, a colon and its text, so no two lists run into one.
+    fn digest(parts: &[&str]) -> PlanId {
+        let mut h = Sha256::new();
+        for part in parts {
+            h.update(format!("{}:{part}", part.len()));
+        }
+        let hex: String = h
+            .finalize()
+            .iter()
+            .take(12)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        PlanId(format!("plan-{hex}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `40.00`, `40.0` and `40` as one text.
+fn plain(n: &Number) -> String {
+    let text = n.to_string();
+    if text.contains('.') && !text.contains(['e', 'E']) {
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        text
+    }
+}
+
+/// A day of the calendar, `YYYY-MM-DD`. Installments are matched by it, so
+/// nothing else can be one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Day(String);
+
+impl Day {
+    pub fn new(raw: &str) -> Option<Day> {
+        let b = raw.as_bytes();
+        let shaped = b.len() == 10
+            && b.iter().enumerate().all(|(i, c)| match i {
+                4 | 7 => *c == b'-',
+                _ => c.is_ascii_digit(),
+            });
+        if !shaped {
+            return None;
+        }
+        let part = |from: usize, to: usize| raw[from..to].parse::<u32>().ok();
+        let (y, m, d) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+        let last = match m {
+            2 if leap => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1..=12 => 31,
+            _ => return None,
+        };
+        (y > 0 && (1..=last).contains(&d)).then(|| Day(raw.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A card's last four digits: no more of a card's number fits in one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Last4(String);
+
+impl Last4 {
+    pub fn new(raw: &str) -> Option<Last4> {
+        (raw.len() == 4 && raw.bytes().all(|b| b.is_ascii_digit())).then(|| Last4(raw.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The card that pays a plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Card {
+    pub last4: Option<Last4>,
+}
+
+impl Card {
+    pub fn new(last4: Option<Last4>) -> Card {
+        Card { last4 }
+    }
+}
+
+/// One installment the source gives. Set the fields of a default one.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Installment {
-    /// Its number in the plan, only where the source prints one.
-    pub number: Option<u32>,
+    /// Its number in the plan as the source prints it, only where it does.
+    pub number: Option<String>,
     /// `next` and `last` both, on one installment, when it is both.
     pub roles: Vec<Role>,
     pub state: Option<InstallmentState>,
     pub amount: Option<Number>,
-    /// `YYYY-MM-DD` as the source states it. Never worked out.
-    pub date: Option<String>,
+    /// As the source states it. Never worked out.
+    pub date: Option<Day>,
     /// The `PaymentReconciliation/<id>` that paid it, where the source says.
     pub payment: Option<String>,
 }
@@ -201,14 +331,14 @@ impl Installment {
         if !codings.is_empty() {
             v.insert("entityCodeableConcept".into(), json!({"coding": codings}));
         }
-        if let Some(n) = self.number {
-            v.insert("identifier".into(), json!({"value": n.to_string()}));
+        if let Some(n) = &self.number {
+            v.insert("identifier".into(), json!({"value": n}));
         }
         if let Some(amount) = &self.amount {
             v.insert("net".into(), money(amount.clone()));
         }
         if let Some(date) = &self.date {
-            v.insert("paymentDate".into(), date.clone().into());
+            v.insert("paymentDate".into(), date.as_str().into());
         }
         Some(Value::Object(v))
     }
@@ -216,16 +346,14 @@ impl Installment {
     fn read(v: &Value) -> Option<Installment> {
         let concept = &v["entityCodeableConcept"];
         let read = Installment {
-            number: v["identifier"]["value"]
-                .as_str()
-                .and_then(|n| n.parse().ok()),
+            number: text(&v["identifier"]["value"]),
             roles: list(&concept["coding"])
                 .filter(|c| c["system"] == INSTALLMENT_ROLE_SYSTEM)
                 .filter_map(|c| c["code"].as_str().and_then(Role::from_code))
                 .collect(),
             state: code_in(concept, INSTALLMENT_STATE_SYSTEM).and_then(InstallmentState::from_code),
             amount: amount(&v["net"]),
-            date: text(&v["paymentDate"]),
+            date: day(&v["paymentDate"]),
             payment: extension(v, INSTALLMENT_PAYMENT)
                 .and_then(|e| text(&e["valueReference"]["reference"])),
         };
@@ -234,11 +362,12 @@ impl Installment {
 }
 
 /// A payment plan. Each figure is the source's own, and `None` where it gives
-/// none: no producer works one out.
+/// none: no producer works one out. Set the fields of a [`Plan::new`] one.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Plan {
     /// The resource id, the same in every statement that shows the plan.
-    pub id: String,
+    pub id: PlanId,
     /// The site's number for it, with the CLI's system for such numbers.
     pub number: Option<(String, String)>,
     /// `None` when the site's word does not clearly name one of these.
@@ -254,17 +383,15 @@ pub struct Plan {
     pub bills: Vec<String>,
     /// When the plan starts (its first installment's date when the source
     /// gives no other) and its last installment's date, as stated.
-    pub first_date: Option<String>,
-    pub last_date: Option<String>,
+    pub first_date: Option<Day>,
+    pub last_date: Option<Day>,
     pub frequency: Option<Frequency>,
     /// The frequency in the source's words.
     pub frequency_text: Option<String>,
     /// Whether the site charges each installment by itself.
     pub automatic: bool,
-    /// Whether a card pays it.
-    pub by_card: bool,
-    /// The card's last four digits.
-    pub card_last4: Option<String>,
+    /// The card that pays it.
+    pub card: Option<Card>,
     /// What the plan covers in all.
     pub total: Option<Number>,
     /// What is left to pay on it.
@@ -282,9 +409,9 @@ pub struct Plan {
 
 impl Plan {
     /// A plan with nothing but what every one has.
-    pub fn new(id: impl Into<String>, patient: impl Into<String>) -> Plan {
+    pub fn new(id: PlanId, patient: impl Into<String>) -> Plan {
         Plan {
-            id: id.into(),
+            id,
             number: None,
             status: None,
             site_status: None,
@@ -296,8 +423,7 @@ impl Plan {
             frequency: None,
             frequency_text: None,
             automatic: false,
-            by_card: false,
-            card_last4: None,
+            card: None,
             total: None,
             remaining: None,
             regular: None,
@@ -313,7 +439,7 @@ impl Plan {
     pub fn contract(&self) -> Value {
         let mut v = Map::new();
         v.insert("resourceType".into(), "Contract".into());
-        v.insert("id".into(), self.id.clone().into());
+        v.insert("id".into(), self.id.as_str().into());
         if let Some((system, value)) = &self.number {
             v.insert(
                 "identifier".into(),
@@ -333,7 +459,7 @@ impl Plan {
         let mut applies = Map::new();
         for (key, date) in [("start", &self.first_date), ("end", &self.last_date)] {
             if let Some(date) = date {
-                applies.insert(key.into(), date.clone().into());
+                applies.insert(key.into(), date.as_str().into());
             }
         }
         if !applies.is_empty() {
@@ -371,8 +497,7 @@ impl Plan {
 
     fn terms(&self) -> Option<Value> {
         let mut v = Map::new();
-        let card = self.by_card || self.card_last4.is_some();
-        let methods: Vec<Value> = [("automatic", self.automatic), ("card", card)]
+        let methods: Vec<Value> = [("automatic", self.automatic), ("card", self.card.is_some())]
             .into_iter()
             .filter(|(_, said)| *said)
             .map(|(code, _)| concept(PLAN_METHOD_SYSTEM, code))
@@ -380,8 +505,8 @@ impl Plan {
         if !methods.is_empty() {
             let mut context = Map::new();
             context.insert("code".into(), methods.into());
-            if let Some(last4) = &self.card_last4 {
-                context.insert("text".into(), last4.clone().into());
+            if let Some(last4) = self.card.as_ref().and_then(|c| c.last4.as_ref()) {
+                context.insert("text".into(), last4.as_str().into());
             }
             v.insert("context".into(), json!([context]));
         }
@@ -451,14 +576,14 @@ impl Plan {
         let patient = list(&contract["subject"])
             .filter_map(|s| s["reference"].as_str())
             .find(|r| r.starts_with("Patient/"))?;
-        let mut plan = Plan::new(contract["id"].as_str()?, patient);
+        let mut plan = Plan::new(PlanId(text(&contract["id"])?), patient);
         plan.status = contract["status"].as_str().and_then(PlanStatus::from_code);
         plan.number = list(&contract["identifier"])
             .find_map(|i| Some((text(&i["system"])?, text(&i["value"])?)));
         plan.provider = text(&contract["author"]["reference"]);
         for term in list(&contract["term"]) {
-            plan.first_date = plan.first_date.or_else(|| text(&term["applies"]["start"]));
-            plan.last_date = plan.last_date.or_else(|| text(&term["applies"]["end"]));
+            plan.first_date = plan.first_date.or_else(|| day(&term["applies"]["start"]));
+            plan.last_date = plan.last_date.or_else(|| day(&term["applies"]["end"]));
             for asset in list(&term["asset"]) {
                 let part = list(&asset["type"]).find_map(|t| code_in(t, PLAN_PART_SYSTEM));
                 let items = list(&asset["valuedItem"]);
@@ -484,8 +609,7 @@ impl Plan {
                 match code_in(code, PLAN_METHOD_SYSTEM) {
                     Some("automatic") => self.automatic = true,
                     Some("card") => {
-                        self.by_card = true;
-                        self.card_last4 = text(&context["text"]);
+                        self.card = Some(Card::new(context["text"].as_str().and_then(Last4::new)));
                     }
                     _ => {}
                 }
@@ -539,6 +663,10 @@ fn text(v: &Value) -> Option<String> {
     v.as_str().map(str::to_string)
 }
 
+fn day(v: &Value) -> Option<Day> {
+    v.as_str().and_then(Day::new)
+}
+
 /// A `Money` in [`CURRENCY`]; one in another currency is not read as it.
 fn amount(v: &Value) -> Option<Number> {
     let number = v["value"].as_number()?;
@@ -563,11 +691,19 @@ mod tests {
         serde_json::from_str(FIXTURE).unwrap()
     }
 
+    fn d(raw: &str) -> Day {
+        Day::new(raw).unwrap()
+    }
+
+    fn id() -> PlanId {
+        PlanId::from_number("urn:example:plan", "0000-1")
+    }
+
     fn installment(state: InstallmentState, amount: &str, date: Option<&str>) -> Installment {
         Installment {
             state: Some(state),
             amount: number(amount),
-            date: date.map(str::to_string),
+            date: date.map(d),
             ..Installment::default()
         }
     }
@@ -575,7 +711,7 @@ mod tests {
     fn plan() -> Plan {
         use InstallmentState::{Missed, Paid, Scheduled};
         let mut paid = installment(Paid, "8.25", Some("2020-01-08"));
-        paid.number = Some(1);
+        paid.number = Some("1".into());
         paid.roles = vec![Role::First];
         paid.payment = Some("PaymentReconciliation/payment-1".into());
         let mut next = installment(Scheduled, "8.25", Some("2020-02-05"));
@@ -588,13 +724,12 @@ mod tests {
             site_status: Some("Behind".into()),
             provider: Some("Organization/example".into()),
             bills: vec!["Invoice/bill-1".into(), "Invoice/bill-2".into()],
-            first_date: Some("2020-01-08".into()),
-            last_date: Some("2020-03-04".into()),
+            first_date: Some(d("2020-01-08")),
+            last_date: Some(d("2020-03-04")),
             frequency: Some(Frequency::Biweekly),
             frequency_text: Some("Every 2 weeks".into()),
             automatic: true,
-            by_card: true,
-            card_last4: Some("0000".into()),
+            card: Some(Card::new(Last4::new("0000"))),
             total: number("40.00"),
             remaining: number("31.75"),
             regular: number("8.25"),
@@ -609,7 +744,7 @@ mod tests {
                 installment(Scheduled, "8.25", None),
                 last,
             ],
-            ..Plan::new("plan-0000-1", "Patient/example")
+            ..Plan::new(id(), "Patient/example")
         }
     }
 
@@ -621,7 +756,7 @@ mod tests {
 
     #[test]
     fn what_the_source_does_not_give_is_not_there() {
-        let mut bare = Plan::new("plan-1", "Patient/example");
+        let mut bare = Plan::new(id(), "Patient/example");
         bare.installments = vec![Installment::default()];
         let v = bare.contract();
         assert_eq!(
@@ -638,7 +773,7 @@ mod tests {
 
     #[test]
     fn a_site_word_without_an_r4_status_is_kept() {
-        let mut plan = Plan::new("plan-1", "Patient/example");
+        let mut plan = Plan::new(id(), "Patient/example");
         plan.site_status = Some("Pending".into());
         let v = plan.contract();
         assert!(v.get("status").is_none());
@@ -647,7 +782,7 @@ mod tests {
 
     #[test]
     fn the_next_installment_that_is_the_last_is_one_item() {
-        let mut plan = Plan::new("plan-1", "Patient/example");
+        let mut plan = Plan::new(id(), "Patient/example");
         plan.installments = vec![Installment {
             roles: vec![Role::Next, Role::Last],
             ..Installment::default()
@@ -657,6 +792,110 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].get("paymentDate").is_none());
         assert_eq!(Plan::read(&v), Some(plan));
+    }
+
+    /// The encoding is a contract: a new one gives every stored plan a twin.
+    #[test]
+    fn ids_are_these() {
+        assert_eq!(id().as_str(), "plan-ab6e85a21c9f01d27b72348b");
+        let total = number("40.00");
+        let facts = |count: Option<u32>, total: Option<&Number>| {
+            PlanId::from_facts("patient-1", "account-6", &d("2020-01-08"), count, total)
+        };
+        assert_eq!(
+            facts(Some(5), total.as_ref()).as_str(),
+            "plan-dc05fa4b001ef2945e3efce5"
+        );
+        // A site that states no total, or neither, still has an id.
+        assert_eq!(
+            facts(Some(5), None).as_str(),
+            "plan-09b7de3fdc639ef87aa435e5"
+        );
+        let all = [
+            facts(Some(5), total.as_ref()),
+            facts(Some(5), None),
+            facts(None, None),
+            facts(Some(6), None),
+            PlanId::from_facts("patient-1", "account-2", &d("2020-01-08"), Some(5), None),
+            PlanId::from_facts("patient-1", "account-6", &d("2020-01-09"), Some(5), None),
+        ];
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| a != b), "{i}");
+        }
+        // One amount, however the site spells it.
+        for spelled in ["40", "40.0"] {
+            assert_eq!(facts(Some(5), number(spelled).as_ref()), all[0]);
+        }
+    }
+
+    #[test]
+    fn a_payment_leaves_the_id_as_it_was() {
+        // Two statements of one plan, without a total: one more is paid.
+        let statement = |left: u32, remaining: &str, missed: Option<u32>, next: &str| {
+            let (start, count) = (d("2020-01-08"), Some(5));
+            let id = PlanId::from_facts("patient-1", "account-6", &start, count, None);
+            let mut plan = Plan::new(id, "Patient/patient-1");
+            plan.first_date = Some(start);
+            plan.count = count;
+            plan.left = Some(left);
+            plan.remaining = number(remaining);
+            plan.missed_count = missed;
+            plan.installments = vec![Installment {
+                roles: vec![Role::Next],
+                date: Some(d(next)),
+                ..Installment::default()
+            }];
+            plan.contract()
+        };
+        let before = statement(4, "31.75", Some(1), "2020-02-05");
+        let after = statement(3, "23.50", None, "2020-02-19");
+        assert_ne!(before, after);
+        assert_eq!(before["id"], after["id"]);
+    }
+
+    #[test]
+    fn a_day_is_one_of_the_calendar() {
+        for raw in ["2020-02-29", "2020-12-31"] {
+            assert_eq!(Day::new(raw).unwrap().as_str(), raw);
+        }
+        for raw in [
+            "2021-02-29",
+            "2020-13-01",
+            "2020-1-08",
+            "01/08/2020",
+            "2020-01-08T00:00:00Z",
+            "2020-01-0\u{664}",
+            "",
+        ] {
+            assert_eq!(Day::new(raw), None, "{raw}");
+        }
+        let mut v = fixture();
+        *v.pointer_mut("/term/0/applies/start").unwrap() = json!("Jan 8, 2020");
+        assert_eq!(Plan::read(&v).unwrap().first_date, None);
+    }
+
+    #[test]
+    fn no_more_of_a_card_than_its_last_four() {
+        for raw in ["00000000", "000", "x000", "**** 0000", ""] {
+            assert_eq!(Last4::new(raw), None, "{raw}");
+        }
+        let mut v = fixture();
+        *v.pointer_mut("/term/0/asset/1/context/0/text").unwrap() = json!("0000000000000000");
+        let read = Plan::read(&v).unwrap();
+        assert_eq!(read.card, Some(Card::new(None)));
+        assert!(!read.contract().to_string().contains("00000000"));
+        // A card whose digits the site does not print.
+        assert_eq!(Plan::read(&read.contract()), Some(read));
+    }
+
+    #[test]
+    fn an_installments_number_is_as_printed() {
+        let mut plan = Plan::new(id(), "Patient/example");
+        plan.installments = vec![Installment {
+            number: Some("03 of 12".into()),
+            ..Installment::default()
+        }];
+        assert_eq!(Plan::read(&plan.contract()), Some(plan));
     }
 
     #[test]

@@ -15,6 +15,8 @@ Added: a payment plan has a mapping, one R4 `Contract` per plan (DESIGN.md
 - A producer sends only what the site states: an installment without a date has
   no `paymentDate`, and `Contract.status` is left out when the site's word does
   not name one, with the word itself kept as `site-status`.
+- `PlanId::from_number` and `PlanId::from_facts` make a plan's id, the same in
+  every statement and for every producer.
 - New code systems: `urn:pk-med:contract-type`, `plan-part`, `plan-amount`,
   `plan-frequency`, `plan-method`, `installment-state`, `installment-role`.
 

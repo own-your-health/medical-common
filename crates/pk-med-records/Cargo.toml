@@ -21,6 +21,7 @@ pk-med-fhir = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 pk-med-records = { path = ".", features = ["test-util"] }
