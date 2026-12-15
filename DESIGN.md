@@ -136,8 +136,8 @@ profile in `info` (`profiles: ["health-records/v1", "documents/v1"]`).
   site, downloaded files) maps what it reads into those FHIR shapes and sets
   the header's `method` to `portal`, so the store sees one format.
 - A billing CLI's export carries a provider's bills as §1.10 maps them:
-  `Account`, `Invoice`, `PaymentReconciliation`, and `DocumentReference`
-  with `Binary` for statements and receipts.
+  `Account`, `Invoice`, `PaymentReconciliation`, `Contract` for a payment
+  plan, and `DocumentReference` with `Binary` for statements and receipts.
 - `--ndjson` and `-o` are exclusive; one of them is required. `--json` with
   `--ndjson` is a usage error (exit 2): the stream is the output.
 - `auth status` reports `method: "browser-session"` for a SMART sign-in
@@ -779,6 +779,78 @@ longer shows when a later stream leaves it out that:
 The store shows such an Invoice as last seen when the latest stream that
 carried it was pulled, and counts it in no balance.
 
+**Payment plans.** A plan for paying bills in installments is one R4
+`Contract`. It is a promise of payments: it is in no balance and no payment
+total, and lowers no Invoice's amount. Money that was paid is a
+`PaymentReconciliation`, whatever the plan says of it.
+
+| What the site shows | In the `Contract` |
+|---|---|
+| The plan's number | `identifier[0]`, and the `id` derives from it |
+| Where it stands | `status`, below, and the site's own word as the `site-status` entry |
+| Whose it is | `subject` the Patient, `author` the provider's Organization, `type` `payment-plan` |
+| When it starts, and its last installment's date | `term[0].applies` `start` and `end`; `start` is the first installment's date when the site gives no other |
+| The bills on it | the `bills` part: a `valuedItem` per bill, `entityReference` its Invoice, or the Account when the site does not say which bills |
+| Its frequency | the `terms` part's `periodType`, with the site's words as `text` |
+| How it is paid | the `terms` part's `context`: `code` `automatic` when the site charges each installment by itself, and `card` for a card, `text` the card's last four digits and never more |
+| Its amounts and counts | the `terms` part: a `valuedItem` per entry, below |
+| An installment | the `installments` part: a `valuedItem` each |
+
+The parts are `term[0].asset[]`, told apart by `type`. `term[0].offer` is there
+because R4 requires it. `valuedItem.payment` is a string in R4, so no amount
+goes there.
+
+| Entry of `terms` | Element |
+|---|---|
+| `total`, what the plan covers | `net` |
+| `remaining`, what is left to pay | `net` |
+| `installment`, the regular amount | `unitPrice`, and `quantity` the installments in all |
+| `left`, the installments left | `quantity` |
+| `missed` | `quantity` how many, `net` what they come to |
+| `site-status`, the site's word for where the plan stands | `entityCodeableConcept.text`, as given |
+
+| Of an installment | Element |
+|---|---|
+| Its state, and which one it is | codings of `entityCodeableConcept`: `scheduled` (not paid, and not missed), `paid` or `missed`; and `first`, `next`, `last` |
+| Its amount and its date | `net` and `paymentDate` |
+| The number the site prints for it | `identifier.value` |
+| The payment that paid it, where the site says which | the extension `urn:pk-med:installment-payment`, `valueReference` the PaymentReconciliation |
+
+- **A plan carries only what the site states.** Every value but the `id`, the
+  `type` and the patient is optional, and left out when the site does not give
+  it. A producer works out no amount, number, state or date: a date that has
+  passed makes an installment neither paid nor missed.
+- **An installment without a stated date is sent without `paymentDate`.** A
+  producer sends the first, the next and the last date, the number of
+  installments and the frequency whenever the site gives them. The store works
+  out the dates between, marks them as derived in its own data, and a reader
+  shows them as approximate. The `Contract` has no mark for a derived date.
+- **`status` is optional**, as in R4: `offered` (proposed), `executed` (agreed,
+  also while it is behind), `terminated` (ended as planned), `cancelled`
+  (stopped early). A producer leaves it out when the site's word does not
+  clearly name one of these, and sends the word either way.
+- **A site may list some installments only**, such as those still to come. A
+  reader takes counts and amounts from `terms`, adds up no installments, and
+  does not take one that is no longer listed as paid.
+- **An installment that is both the next and the last is one `valuedItem`**
+  with both codings.
+- **The same installment in two statements** is the one with the same date on
+  the same plan, or the same printed number. Without either, `first` and `last`
+  each name one installment of the plan, and `next` the one that was next in
+  that statement only. Any other undated one is matched to none: the later
+  statement's replace the earlier's.
+- **A store counts the PaymentReconciliation alone** for a paid installment,
+  with or without the link to it.
+- **One plan is one resource in every statement.** Its id comes from the site's
+  number for it. When there is none, or it is not known to stay the same, the id
+  is a digest of facts no later statement changes (the patient, the account,
+  the start date, the installments in all, the total), never of the statement,
+  the remaining amount or a state. The bills on it have the ids their Invoices
+  have. A later stream's Contract replaces an earlier one's.
+
+`pk_med_records::bill::plan` builds and reads it: `Plan::contract` and
+`Plan::read`.
+
 **Code systems.** This profile names its own code systems under
 `urn:pk-med:`, so no system URI depends on where a repository lives:
 
@@ -786,6 +858,13 @@ carried it was pulled, and counts it in no balance.
 |---|---|
 | `urn:pk-med:bill-component` | `billed`, `allowed`, `insurance-payment`, `insurance-adjustment`, `patient-payment`, `patient-responsibility` |
 | `urn:pk-med:doc-type` | `bill` (a statement), `receipt` |
+| `urn:pk-med:contract-type` | `payment-plan` |
+| `urn:pk-med:plan-part` | `bills`, `terms`, `installments` |
+| `urn:pk-med:plan-amount` | `total`, `remaining`, `installment`, `left`, `missed`, `site-status` |
+| `urn:pk-med:plan-frequency` | `weekly`, `biweekly`, `semimonthly`, `monthly` |
+| `urn:pk-med:plan-method` | `automatic`, `card` |
+| `urn:pk-med:installment-state` | `scheduled`, `paid`, `missed` |
+| `urn:pk-med:installment-role` | `first`, `next`, `last` |
 
 A new code is added here first. A CLI's own systems for the site's numbers
 (an account or bill number) stay the CLI's.

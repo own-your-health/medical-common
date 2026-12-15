@@ -1,0 +1,309 @@
+{
+  "resourceType": "Contract",
+  "id": "plan-0000-1",
+  "identifier": [
+    {
+      "system": "urn:example:plan",
+      "value": "0000-1"
+    }
+  ],
+  "status": "executed",
+  "subject": [
+    {
+      "reference": "Patient/example"
+    }
+  ],
+  "author": {
+    "reference": "Organization/example"
+  },
+  "type": {
+    "coding": [
+      {
+        "system": "urn:pk-med:contract-type",
+        "code": "payment-plan"
+      }
+    ]
+  },
+  "term": [
+    {
+      "applies": {
+        "start": "2020-01-08",
+        "end": "2020-03-04"
+      },
+      "offer": {
+        "text": "payment plan"
+      },
+      "asset": [
+        {
+          "type": [
+            {
+              "coding": [
+                {
+                  "system": "urn:pk-med:plan-part",
+                  "code": "bills"
+                }
+              ]
+            }
+          ],
+          "valuedItem": [
+            {
+              "entityReference": {
+                "reference": "Invoice/bill-1"
+              }
+            },
+            {
+              "entityReference": {
+                "reference": "Invoice/bill-2"
+              }
+            }
+          ]
+        },
+        {
+          "type": [
+            {
+              "coding": [
+                {
+                  "system": "urn:pk-med:plan-part",
+                  "code": "terms"
+                }
+              ]
+            }
+          ],
+          "context": [
+            {
+              "code": [
+                {
+                  "coding": [
+                    {
+                      "system": "urn:pk-med:plan-method",
+                      "code": "automatic"
+                    }
+                  ]
+                },
+                {
+                  "coding": [
+                    {
+                      "system": "urn:pk-med:plan-method",
+                      "code": "card"
+                    }
+                  ]
+                }
+              ],
+              "text": "0000"
+            }
+          ],
+          "periodType": [
+            {
+              "coding": [
+                {
+                  "system": "urn:pk-med:plan-frequency",
+                  "code": "biweekly"
+                }
+              ],
+              "text": "Every 2 weeks"
+            }
+          ],
+          "valuedItem": [
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:plan-amount",
+                    "code": "total"
+                  }
+                ]
+              },
+              "net": {
+                "value": 40.0,
+                "currency": "USD"
+              }
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:plan-amount",
+                    "code": "remaining"
+                  }
+                ]
+              },
+              "net": {
+                "value": 31.75,
+                "currency": "USD"
+              }
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:plan-amount",
+                    "code": "installment"
+                  }
+                ]
+              },
+              "quantity": {
+                "value": 5
+              },
+              "unitPrice": {
+                "value": 8.25,
+                "currency": "USD"
+              }
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:plan-amount",
+                    "code": "left"
+                  }
+                ]
+              },
+              "quantity": {
+                "value": 4
+              }
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:plan-amount",
+                    "code": "missed"
+                  }
+                ]
+              },
+              "quantity": {
+                "value": 1
+              },
+              "net": {
+                "value": 8.25,
+                "currency": "USD"
+              }
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:plan-amount",
+                    "code": "site-status"
+                  }
+                ],
+                "text": "Behind"
+              }
+            }
+          ]
+        },
+        {
+          "type": [
+            {
+              "coding": [
+                {
+                  "system": "urn:pk-med:plan-part",
+                  "code": "installments"
+                }
+              ]
+            }
+          ],
+          "valuedItem": [
+            {
+              "extension": [
+                {
+                  "url": "urn:pk-med:installment-payment",
+                  "valueReference": {
+                    "reference": "PaymentReconciliation/payment-1"
+                  }
+                }
+              ],
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:installment-state",
+                    "code": "paid"
+                  },
+                  {
+                    "system": "urn:pk-med:installment-role",
+                    "code": "first"
+                  }
+                ]
+              },
+              "identifier": {
+                "value": "1"
+              },
+              "net": {
+                "value": 8.25,
+                "currency": "USD"
+              },
+              "paymentDate": "2020-01-08"
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:installment-state",
+                    "code": "missed"
+                  }
+                ]
+              },
+              "net": {
+                "value": 8.25,
+                "currency": "USD"
+              },
+              "paymentDate": "2020-01-22"
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:installment-state",
+                    "code": "scheduled"
+                  },
+                  {
+                    "system": "urn:pk-med:installment-role",
+                    "code": "next"
+                  }
+                ]
+              },
+              "net": {
+                "value": 8.25,
+                "currency": "USD"
+              },
+              "paymentDate": "2020-02-05"
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:installment-state",
+                    "code": "scheduled"
+                  }
+                ]
+              },
+              "net": {
+                "value": 8.25,
+                "currency": "USD"
+              }
+            },
+            {
+              "entityCodeableConcept": {
+                "coding": [
+                  {
+                    "system": "urn:pk-med:installment-state",
+                    "code": "scheduled"
+                  },
+                  {
+                    "system": "urn:pk-med:installment-role",
+                    "code": "last"
+                  }
+                ]
+              },
+              "net": {
+                "value": 7.0,
+                "currency": "USD"
+              },
+              "paymentDate": "2020-03-04"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -9,6 +9,8 @@
 
 use serde_json::{json, Map, Number, Value};
 
+pub mod plan;
+
 /// The code system of an Invoice's price components
 /// (`lineItem[].priceComponent[].code`, `totalPriceComponent[].code`).
 pub const COMPONENT_SYSTEM: &str = "urn:pk-med:bill-component";
