@@ -847,9 +847,23 @@ goes there.
   digest of the patient, the account, the start date, and the installments in
   all and the total where the site states them: a site without a total has an
   id all the same. Nothing a payment changes is in it, such as what is left,
-  missed or next. Both encodings are fixed, since another one would give every
-  stored plan a twin. The bills on the plan have the ids their Invoices have. A
+  missed or next. The bills on the plan have the ids their Invoices have. A
   later stream's Contract replaces an earlier one's.
+- **Both id encodings are fixed**, since another one would give every stored
+  plan a twin. An id is `plan-` and the first 24 hex digits of the SHA-256 of
+  its parts, each written as its length in bytes, a colon and its UTF-8 text,
+  one after the other. The parts are `number`, the number's system and the
+  number; or `facts`, the patient's id, the account's id, the start date, the
+  installments in all and the total. A fact not stated is an empty part, and
+  the total has no trailing zeros after its point. The plan numbered `0000-1`
+  in `urn:example:plan` is `6:number16:urn:example:plan6:0000-1`, so
+  `plan-ab6e85a21c9f01d27b72348b`; the tests of `bill::plan` pin both.
+- **A plan the site no longer shows** is one a later stream leaves out, under
+  the conditions above for an Invoice: the stream is complete, has no `since`,
+  carries the Account of the plan's bills, and has no `Skip` for `Contract` or
+  `Account`. The store shows it as last seen, and neither as ended nor as paid.
+  So a producer that could not read a plan, or whose source does not say
+  whether there is one, writes a `Skip` for `Contract`.
 
 `pk_med_records::bill::plan` builds and reads it: `Plan::contract` and
 `Plan::read`.
