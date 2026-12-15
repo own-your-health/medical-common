@@ -854,8 +854,10 @@ goes there.
   its parts, each written as its length in bytes, a colon and its UTF-8 text,
   one after the other. The parts are `number`, the number's system and the
   number; or `facts`, the patient's id, the account's id, the start date, the
-  installments in all and the total. A fact not stated is an empty part, and
-  the total has no trailing zeros after its point. The plan numbered `0000-1`
+  installments in all and the total. Installments or a total not stated are an
+  empty part, but a plan with neither a lasting number nor a stated start date
+  has no id: the producer writes a `Skip` for `Contract`. The
+  total has no trailing zeros after its point. The plan numbered `0000-1`
   in `urn:example:plan` is `6:number16:urn:example:plan6:0000-1`, so
   `plan-ab6e85a21c9f01d27b72348b`; the tests of `bill::plan` pin both.
 - **A plan the site no longer shows** is one a later stream leaves out, under
@@ -864,6 +866,10 @@ goes there.
   `Account`. The store shows it as last seen, and neither as ended nor as paid.
   So a producer that could not read a plan, or whose source does not say
   whether there is one, writes a `Skip` for `Contract`.
+- **A store that does not read `Contract` yet** takes the stream all the same:
+  it files what it knows, shows nothing of the plan, and does not fail on the
+  resource or on a `Skip` that names it. So a producer needs no sign of what
+  the store reads.
 
 `pk_med_records::bill::plan` builds and reads it: `Plan::contract` and
 `Plan::read`.

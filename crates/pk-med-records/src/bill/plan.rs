@@ -180,6 +180,7 @@ impl PlanId {
     /// states of them. Never what is left, missed or next. A producer passes
     /// the same of the two in every statement: one that comes and goes would
     /// change the id.
+    /// A plan without a stated start date has no such id, and is a `Skip`.
     pub fn from_facts(
         patient: &str,
         account: &str,
