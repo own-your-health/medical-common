@@ -1195,10 +1195,11 @@ copy, so moving again after an upgrade keeps it.
 **Prompts.** A binary signed without a team ID (`pk-cli-codesign`) is a new
 code identity to the keychain at every build, so its first read of the
 vault's key waits on one "Always Allow" dialog, and an unattended run
-started before then waits on a dialog nobody answers. Installs and upgrades
-on this Mac therefore happen only when the user is present. The agent
-session that installed it makes the first run while the user is there to
-answer the dialog, and makes no other call until it is answered. That run
+started before then waits on that dialog. The agent session that installs
+or upgrades a CLI makes the first run right after the install, so the dialog
+comes up then, and makes no other call until it is answered. If that run
+hangs or times out, the session stops calling the CLI and records one twapp
+action naming the dialog. That run
 reads the vault's key:
 
 - A CLI that has `auth key` (each CLI adds the command itself; cli-common
@@ -1212,8 +1213,8 @@ reads the vault's key:
 - A CLI without it runs a command that needs the key, such as `<bin> auth
   status --profile <NAME>` on a profile with a stored sign-in: `info`, a cached
   read or a logged-out profile raises no dialog and leaves it to the next
-  unattended run. It runs twice while the user is present: a second dialog
-  shows the first was answered Allow, and the user chooses Always Allow then.
+  unattended run. It runs twice: a second dialog shows the first was answered
+  Allow, and the user chooses Always Allow then.
   The output is discarded and only the exit code reported, since an agent's
   transcript keeps what it sees.
 
@@ -1223,14 +1224,14 @@ raises no dialog. A CLI that has adopted cli-common's `Vault::load_key_quietly`
 answer the run does nothing more, says why once, and returns the error
 `QuietLoad::failure()` gives (cli-common v0.39.1; its DESIGN 2.5 has the exit
 codes and reasons). Its remedy names `auth key`, so a CLI that uses the quiet
-load has that command too. An answer that is exit 3 ends when someone at the
-screen does what its remedy says; one that is exit 1 does not. A script acts
+load has that command too. An answer that is exit 3 ends when a person does
+what its remedy says; one that is exit 1 does not. A script acts
 on the exit code and reason, not on the run having stopped. A CLI that has not
-adopted it makes no unattended run after an upgrade until the first run at the
-screen has succeeded.
+adopted it makes no unattended run after an upgrade until the first run after the
+install has succeeded.
 
 A run that stopped is tried again only after its named remedy has been carried
-out (for `NeedsPerson`, after the person has answered at the screen), never in
+out (for `NeedsPerson`, after the person has answered the dialog), never in
 a loop: a loop over a call that can raise a dialog raises one each turn.
 
 `MemoryStore` serves tests, and `ProfileSessions` over a vault with
