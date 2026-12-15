@@ -1218,7 +1218,7 @@ reads the vault's key:
   The output is discarded and only the exit code reported, since an agent's
   transcript keeps what it sees.
 
-**Unattended runs.** A run nobody is watching, such as a scheduled refresh,
+**Unattended runs.** A run with no terminal, such as a scheduled refresh,
 raises no dialog. A CLI that has adopted cli-common's `Vault::load_key_quietly`
 (its DESIGN 2.5 says how) goes on only after `Loaded` or `Empty`. On any other
 answer the run does nothing more, says why once, and returns the error
