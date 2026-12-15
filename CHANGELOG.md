@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.6.22 — 2026-12-15
+
+Stays on cli-common v0.57.0.
+
+Added: a payment plan has a mapping, one R4 `Contract` per plan (DESIGN.md
+§1.10), with `pk_med_records::bill::plan` to build and read it.
+
+- `Plan::contract` writes the bills on the plan, its terms (total, remaining,
+  regular amount, installments in all and left, missed ones, frequency, how it
+  is paid) and the installments the site lists. `Plan::read` reads them back.
+- A plan is in no balance and no payment total. Money that was paid stays a
+  `PaymentReconciliation`, which a paid installment may name.
+- A producer sends only what the site states: an installment without a date has
+  no `paymentDate`, and `Contract.status` is left out when the site's word does
+  not name one, with the word itself kept as `site-status`.
+- `PlanId::from_number` and `PlanId::from_facts` make a plan's id, the same in
+  every statement and for every producer.
+- New code systems: `urn:pk-med:contract-type`, `plan-part`, `plan-amount`,
+  `plan-frequency`, `plan-method`, `installment-state`, `installment-role`.
+
+A store that does not read `Contract` yet needs a release that does before it
+shows a plan.
+
 ## v0.6.21 — 2026-12-14
 
 Moves to cli-common v0.57.0 (from v0.56.0), so that a CLI can take v0.57.0: every
