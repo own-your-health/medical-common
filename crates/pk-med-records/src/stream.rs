@@ -743,10 +743,13 @@ mod error_document {
     fn a_trailer_carries_the_errors_reason_and_remedy() {
         let err = CliError::Auth("the keychain refused the read".into())
             .because(Reason::KeyNotRead)
-            .with_remedy("run `x auth key` at the screen");
+            .with_remedy("run `x auth key` and choose Always Allow");
         let t = TrailerError::from(&err);
         assert_eq!(t.reason.as_deref(), Some("key_not_read"));
-        assert_eq!(t.remedy.as_deref(), Some("run `x auth key` at the screen"));
+        assert_eq!(
+            t.remedy.as_deref(),
+            Some("run `x auth key` and choose Always Allow")
+        );
         assert_eq!(t.message, "the keychain refused the read");
         let back: TrailerError = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!(back, t);
